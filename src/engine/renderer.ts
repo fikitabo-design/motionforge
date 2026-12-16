@@ -1,6 +1,4 @@
 import type { CarouselProject, SlideSpec } from '../schema/carousel';
-import type { SceneSpec } from '../schema/sceneSpec';
-import type { ComputedElementState } from './timeline';
 
 export const CAROUSEL_SIZES = {
   '4:5': { width: 1080, height: 1350 },
@@ -24,7 +22,12 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-export async function preloadCarouselImages(project: CarouselProject): Promise<void> {
+export async function preloadCarouselImages(
+  project: {
+    brand: Pick<CarouselProject['brand'], 'logoDataUrl'>;
+    character: Pick<CarouselProject['character'], 'type' | 'customImageUrl'>;
+  }
+): Promise<void> {
   const sources = [
     project.brand.logoDataUrl,
     project.character.type === 'custom_image' ? project.character.customImageUrl : undefined,
@@ -47,7 +50,12 @@ function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.closePath();
 }
 
-function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines?: number
+): string[] {
   const lines: string[] = [];
   let current = '';
   for (const word of text.trim().split(/\s+/)) {
@@ -55,13 +63,45 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
     if (ctx.measureText(test).width > maxWidth && current) {
       lines.push(current);
       current = word;
-      if (lines.length >= maxLines) break;
+      if (maxLines && lines.length >= maxLines) break;
     } else {
       current = test;
     }
   }
-  if (current && lines.length < maxLines) lines.push(current);
+  if (current && (!maxLines || lines.length < maxLines)) lines.push(current);
   return lines;
+}
+
+function fitTextLayout(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxHeight: number,
+  initialFontSize: number,
+  fontWeight: number,
+  fontFamily: string,
+  minimumFontSize: number
+): { fontSize: number; lineHeight: number; lines: string[] } {
+  let fontSize = initialFontSize;
+  let lineHeight = 1.24;
+
+  while (fontSize >= minimumFontSize) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    const lines = wrapText(ctx, text, maxWidth);
+    const totalHeight = lines.length * fontSize * lineHeight;
+    if (totalHeight <= maxHeight) {
+      return { fontSize, lineHeight, lines };
+    }
+    fontSize -= 2;
+    lineHeight = Math.max(1.1, lineHeight - 0.01);
+  }
+
+  ctx.font = `${fontWeight} ${minimumFontSize}px ${fontFamily}`;
+  return {
+    fontSize: minimumFontSize,
+    lineHeight,
+    lines: wrapText(ctx, text, maxWidth),
+  };
 }
 
 function easeOutCubic(value: number) {
@@ -241,7 +281,7 @@ function drawTextWithHighlighter(
   accentColor: string,
   timeInSeconds: number,
   revealWindow: number,
-  maxLines: number,
+  lineHeightMultiplier: number,
   centerAlign = false
 ): number {
   const words = text.split(/\s+/).filter(Boolean);
@@ -254,8 +294,8 @@ function drawTextWithHighlighter(
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
 
-  const lines = wrapText(ctx, visibleText, maxWidth, maxLines);
-  const lineHeight = fontSize * 1.24;
+  const lines = wrapText(ctx, visibleText, maxWidth);
+  const lineHeight = fontSize * lineHeightMultiplier;
   let y = startY;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
@@ -276,7 +316,11 @@ function drawTextWithHighlighter(
 
       const wordWidth = ctx.measureText(word).width;
       if (isKeyword) {
-        const wordAppearTime = ((lineIdx * 4 + wIdx) / Math.max(1, words.length)) * revealWindow;
+        const wordIndex = lines
+          .slice(0, lineIdx)
+          .reduce((count, previousLine) => count + previousLine.split(/\s+/).length, 0) + wIdx;
+        const wordAppearTime =
+          (wordIndex / Math.max(1, words.length - 1)) * revealWindow;
         const sweep = easeOutCubic((timeInSeconds - wordAppearTime) * 3.2);
         if (sweep > 0.02) {
           ctx.save();
@@ -466,10 +510,20 @@ export function renderSlideAtTime(
   if (slide.role === 'hook') {
     // SLIDE 1 (HOOK): Judul besar dengan stabilo + gelembung tanya + maskot melayang
     const titleSize = width > 1000 ? 84 : 74;
-    const font =
+    const titleFontFamily =
       project.brand.fontStyle === 'playful'
-        ? `800 ${titleSize}px "Comic Sans MS", "Plus Jakarta Sans", cursive, sans-serif`
-        : `800 ${titleSize}px "Plus Jakarta Sans", Inter, sans-serif`;
+        ? '"Comic Sans MS", "Plus Jakarta Sans", cursive, sans-serif'
+        : '"Plus Jakarta Sans", Inter, sans-serif';
+    const titleLayout = fitTextLayout(
+      ctx,
+      slide.headline,
+      width - margin * 2,
+      height * 0.34,
+      titleSize,
+      800,
+      titleFontFamily,
+      42
+    );
 
     const afterHeadlineY = drawTextWithHighlighter(
       ctx,
@@ -478,16 +532,27 @@ export function renderSlideAtTime(
       margin,
       Math.round(height * 0.2),
       width - margin * 2,
-      titleSize,
-      font,
+      titleLayout.fontSize,
+      `800 ${titleLayout.fontSize}px ${titleFontFamily}`,
       project.brand.accentColor,
       timeInSeconds,
-      slide.duration * 0.45,
-      4,
+      slide.duration * 0.35,
+      titleLayout.lineHeight,
       true
     );
 
     if (slide.bodyText) {
+      const bodyFontFamily = 'Inter, sans-serif';
+      const bodyLayout = fitTextLayout(
+        ctx,
+        slide.bodyText,
+        width - (margin + 24) * 2,
+        height * 0.23,
+        36,
+        600,
+        bodyFontFamily,
+        24
+      );
       drawTextWithHighlighter(
         ctx,
         slide.bodyText,
@@ -495,12 +560,12 @@ export function renderSlideAtTime(
         margin + 24,
         afterHeadlineY + 24,
         width - (margin + 24) * 2,
-        36,
-        '600 36px Inter, sans-serif',
+        bodyLayout.fontSize,
+        `600 ${bodyLayout.fontSize}px ${bodyFontFamily}`,
         project.brand.accentColor,
-        Math.max(0, timeInSeconds - 1.1),
-        slide.duration * 0.35,
-        2,
+        timeInSeconds,
+        slide.duration * 0.65,
+        bodyLayout.lineHeight,
         true
       );
     }
@@ -519,6 +584,17 @@ export function renderSlideAtTime(
 
     drawTapedCard(ctx, cardX, cardY, cardW, cardH, -0.012, project.brand.primaryColor, timeInSeconds * 1.8);
 
+    const headlineFontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
+    const headlineLayout = fitTextLayout(
+      ctx,
+      slide.headline,
+      cardW - 88,
+      cardH * 0.47,
+      54,
+      800,
+      headlineFontFamily,
+      30
+    );
     const afterHeadlineY = drawTextWithHighlighter(
       ctx,
       slide.headline,
@@ -526,25 +602,43 @@ export function renderSlideAtTime(
       cardX + 44,
       cardY + 46,
       cardW - 88,
-      54,
-      '800 54px "Plus Jakarta Sans", Inter, sans-serif',
+      headlineLayout.fontSize,
+      `800 ${headlineLayout.fontSize}px ${headlineFontFamily}`,
       project.brand.accentColor,
       timeInSeconds,
-      slide.duration * 0.4,
-      3,
+      slide.duration * 0.35,
+      headlineLayout.lineHeight,
       true
     );
 
     if (slide.bodyText) {
-      ctx.save();
-      ctx.fillStyle = '#475569';
-      ctx.font = '500 32px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      const bodyLines = wrapText(ctx, slide.bodyText, cardW - 96, 2);
-      bodyLines.forEach((line, idx) => {
-        ctx.fillText(line, width / 2, afterHeadlineY + 18 + idx * 42);
-      });
-      ctx.restore();
+      const bodyFontFamily = 'Inter, sans-serif';
+      const bodyY = afterHeadlineY + 18;
+      const bodyLayout = fitTextLayout(
+        ctx,
+        slide.bodyText,
+        cardW - 96,
+        Math.max(80, cardY + cardH - bodyY - 22),
+        32,
+        500,
+        bodyFontFamily,
+        22
+      );
+      drawTextWithHighlighter(
+        ctx,
+        slide.bodyText,
+        slide.keywords,
+        cardX + 48,
+        bodyY,
+        cardW - 96,
+        bodyLayout.fontSize,
+        `500 ${bodyLayout.fontSize}px ${bodyFontFamily}`,
+        project.brand.accentColor,
+        timeInSeconds,
+        slide.duration * 0.65,
+        bodyLayout.lineHeight,
+        true
+      );
     }
 
     // Dua kartu aksi kecil: Simpan & Bagikan
@@ -611,10 +705,16 @@ export function renderSlideAtTime(
 
   // SLIDE TENGAH (POINT): Kartu berselotip + nomor lingkaran + stabilo + maskot melayang di bawah
   const rawSegments = slide.bodyText
-    .split(/[.;]\s+/)
+    .split(/(?<=[.;])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const items = [slide.headline, ...rawSegments].slice(0, 3);
+  const bodySegments = rawSegments.length > 2
+    ? [
+        rawSegments.slice(0, Math.ceil(rawSegments.length / 2)).join(' '),
+        rawSegments.slice(Math.ceil(rawSegments.length / 2)).join(' '),
+      ]
+    : rawSegments;
+  const items = [slide.headline, ...bodySegments].slice(0, 3);
 
   const startY = Math.round(height * 0.16);
   const cardGap = 28;
@@ -622,7 +722,7 @@ export function renderSlideAtTime(
   const cardH = Math.min(230, Math.floor((availableH - cardGap * (items.length - 1)) / items.length));
 
   items.forEach((itemText, idx) => {
-    const cardDelay = idx * 1.15;
+    const cardDelay = idx * 0.25;
     const cardProgress = Math.max(0, (timeInSeconds - cardDelay) * 2.0);
     if (cardProgress <= 0.01) return;
 
@@ -651,6 +751,16 @@ export function renderSlideAtTime(
     const textX = margin + 108;
     const textW = width - margin * 2 - 148;
     const textFontSize = items.length === 1 ? 46 : 36;
+    const textLayout = fitTextLayout(
+      ctx,
+      itemText,
+      textW,
+      cardH - 44,
+      textFontSize,
+      700,
+      '"Plus Jakarta Sans", Inter, sans-serif',
+      22
+    );
     drawTextWithHighlighter(
       ctx,
       itemText,
@@ -658,30 +768,17 @@ export function renderSlideAtTime(
       textX,
       cy + Math.max(28, (cardH - textFontSize * 2.2) / 2),
       textW,
-      textFontSize,
-      `700 ${textFontSize}px "Plus Jakarta Sans", Inter, sans-serif`,
+      textLayout.fontSize,
+      `700 ${textLayout.fontSize}px "Plus Jakarta Sans", Inter, sans-serif`,
       project.brand.accentColor,
       Math.max(0, timeInSeconds - cardDelay),
-      1.6,
-      items.length === 1 ? 4 : 2,
+      idx === 0
+        ? slide.duration * 0.35
+        : Math.max(0.5, slide.duration * 0.65 - cardDelay),
+      textLayout.lineHeight,
       false
     );
   });
 
   drawFloatingMascot(ctx, project, width, height, slide, timeInSeconds);
-}
-
-// Compatibility exports keep legacy scene modules type-safe while the old UI is replaced.
-export async function preloadSceneImages(_spec: SceneSpec, _options?: { failOnError?: boolean }): Promise<void> {
-  return Promise.resolve();
-}
-
-export function renderSceneFrame(
-  ctx: CanvasRenderingContext2D,
-  spec: SceneSpec,
-  _states: Map<string, ComputedElementState>
-): void {
-  ctx.clearRect(0, 0, spec.canvas.width, spec.canvas.height);
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(0, 0, spec.canvas.width, spec.canvas.height);
 }

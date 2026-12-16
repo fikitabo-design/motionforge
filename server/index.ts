@@ -2,8 +2,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
 import { z } from 'zod';
-import { CarouselProjectSchema } from '../src/schema/carousel';
-import { createMockCarousel, generateCarouselWithOllama } from './providers/carousel';
+import { generateCarousel } from './providers/carousel';
 
 dotenv.config();
 
@@ -40,7 +39,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, provider: process.env.AI_PROVIDER || 'ollama' });
+  res.json({ ok: true, provider: 'ollama' });
 });
 
 app.post('/api/generate-carousel', async (req, res) => {
@@ -73,15 +72,14 @@ app.post('/api/generate-carousel', async (req, res) => {
   }
   try {
     const { script, slideCount, aspectRatio, brand, character, audio } = parsed.data;
-    let project;
-    try {
-      project = await generateCarouselWithOllama(script, slideCount, aspectRatio);
-      if (brand) project = CarouselProjectSchema.parse({ ...project, brand: { ...project.brand, ...brand } });
-      if (character) project = CarouselProjectSchema.parse({ ...project, character });
-      if (audio) project = CarouselProjectSchema.parse({ ...project, audio });
-    } catch {
-      project = createMockCarousel(script, slideCount, aspectRatio, brand, character, audio);
-    }
+    const project = await generateCarousel(
+      script,
+      slideCount,
+      aspectRatio,
+      brand,
+      character,
+      audio
+    );
     res.json({ ok: true, project });
   } catch (error) {
     res.status(500).json({ ok: false, error: error instanceof Error ? error.message : 'Gagal membuat carousel' });

@@ -25,10 +25,10 @@ export const SlideSpecSchema = z.object({
   totalSlides: z.number().int().min(1),
   role: z.enum(['hook', 'point', 'cta']),
   duration: z.number().min(6).max(8),
-  headline: z.string().min(1),
-  keywords: z.array(z.string()),
-  bodyText: z.string(),
-  badgeText: z.string(),
+  headline: z.string().trim().min(1).max(110),
+  keywords: z.array(z.string().max(40)).max(6),
+  bodyText: z.string().max(280),
+  badgeText: z.string().max(60),
   supportType: z.enum(['chip', 'progress_ring', 'highlight_box', 'icon_badge']),
 });
 

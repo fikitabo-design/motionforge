@@ -2,36 +2,77 @@ import { CarouselProjectSchema, type CarouselProject } from '../../src/schema/ca
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const HEADLINE_MAX_LENGTH = 110;
+const BODY_MAX_LENGTH = 280;
+const SLIDE_TEXT_MAX_LENGTH = HEADLINE_MAX_LENGTH + BODY_MAX_LENGTH;
+
+function normalizeText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function normalizeDuplicateText(text: unknown): string {
+  return typeof text === 'string' ? normalizeText(text).toLowerCase() : '';
+}
+
+function splitAtSafeBoundary(text: string, maxLength: number): [string, string] {
+  if (text.length <= maxLength) return [text, ''];
+
+  const candidate = text.slice(0, maxLength + 1);
+  const boundaryPattern = /[.!?;:,\u2014\u2013]\s+/g;
+  let boundary = -1;
+  let match: RegExpExecArray | null;
+
+  while ((match = boundaryPattern.exec(candidate)) !== null) {
+    if (match.index + match[0].length <= maxLength) {
+      boundary = match.index + match[0].length;
+    }
+  }
+
+  if (boundary < 0) {
+    const wordBoundary = candidate.lastIndexOf(' ', maxLength);
+    boundary = wordBoundary > 0 ? wordBoundary + 1 : maxLength;
+  }
+
+  return [text.slice(0, boundary).trim(), text.slice(boundary).trim()];
+}
+
+function splitSentenceIntoBlocks(sentence: string): string[] {
+  const clean = normalizeText(sentence);
+  if (!clean) return [];
+
+  const blocks: string[] = [];
+  let remaining = clean;
+  while (remaining.length > SLIDE_TEXT_MAX_LENGTH) {
+    const [block, rest] = splitAtSafeBoundary(remaining, SLIDE_TEXT_MAX_LENGTH);
+    blocks.push(block);
+    remaining = rest;
+  }
+  if (remaining) blocks.push(remaining);
+  return blocks;
+}
+
 function splitScriptIntoBlocks(script: string): string[] {
   const clean = script.trim().replace(/^buatkan isinya tentang:\s*/i, '').trim();
-  // Pisahkan berdasarkan baris baru (paragraf) terlebih dahulu agar struktur thread terjaga
-  const paragraphs = clean
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (paragraphs.length >= 3) {
-    return paragraphs;
+  if (!clean) {
+    return [
+      'Panduan Praktis Membuat Konten Berkualitas.',
+      'Mulai dengan pesan utama yang jelas agar audiens langsung paham manfaatnya.',
+      'Fokus membahas satu ide per slide supaya alur baca ringan dan tidak melelahkan mata.',
+      'Gunakan sorotan kata kunci penting agar poin inti langsung tertangkap sekilas.',
+      'Simpan dan bagikan konten ini sebagai panduan untuk praktik berikutnya!',
+    ];
   }
 
-  // Jika hanya satu paragraf panjang, pecah per kalimat
   const sentences = clean
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
+    .split(/(?<=[.!?])(?:\s+|\n+)/)
+    .map(normalizeText)
     .filter(Boolean);
 
-  if (sentences.length >= 3) {
-    return sentences;
+  const blocks: string[] = [];
+  for (const sentence of sentences) {
+    blocks.push(...splitSentenceIntoBlocks(sentence));
   }
-
-  // Fallback jika input sangat pendek (mis. topik singkat)
-  return [
-    clean || 'Panduan Praktis Membuat Konten Berkualitas',
-    'Mulai dengan pesan utama yang jelas agar audiens langsung paham manfaatnya dalam hitungan detik.',
-    'Fokus membahas satu ide per slide supaya alur baca ringan dan tidak melelahkan mata.',
-    'Gunakan sorotan kata kunci penting agar poin inti langsung tertangkap sekilas.',
-    'Simpan dan bagikan konten ini sebagai panduan untuk praktik berikutnya!',
-  ];
+  return blocks;
 }
 
 function makeSlideFromText(
@@ -40,21 +81,26 @@ function makeSlideFromText(
   totalSlides: number,
   role: 'hook' | 'point' | 'cta'
 ): CarouselProject['slides'][number] {
-  const cleanText = text.replace(/\s+/g, ' ').trim();
-  const sentences = cleanText.split(/(?<=[.!?])\s+/).filter(Boolean);
-  const words = cleanText.split(/\s+/).filter(Boolean);
+  const cleanText = normalizeText(text);
+  const sentenceMatch = /^(.+?[.!?])(?=\s|$)/.exec(cleanText);
+  const firstSentence = sentenceMatch?.[1] ?? cleanText;
+  const remainingText = normalizeText(cleanText.slice(firstSentence.length));
 
-  let headline = '';
-  let bodyText = '';
+  let headline = firstSentence.replace(/[.!?]+$/, '');
+  let bodyText = remainingText;
 
-  if (sentences.length >= 2) {
-    headline = sentences[0].replace(/[.!?]+$/, '');
-    bodyText = sentences.slice(1).join(' ');
-  } else if (words.length > 8) {
-    headline = words.slice(0, 6).join(' ');
-    bodyText = words.slice(6).join(' ');
-  } else {
-    headline = cleanText.replace(/[.!?]+$/, '');
+  if (headline.length > HEADLINE_MAX_LENGTH) {
+    const [headlinePart, headlineRemainder] = splitAtSafeBoundary(headline, HEADLINE_MAX_LENGTH);
+    headline = headlinePart;
+    bodyText = normalizeText(`${headlineRemainder} ${bodyText}`);
+  }
+
+  if (bodyText.length > BODY_MAX_LENGTH) {
+    const [bodyPart] = splitAtSafeBoundary(bodyText, BODY_MAX_LENGTH);
+    bodyText = bodyPart;
+  }
+
+  if (!bodyText) {
     bodyText =
       role === 'hook'
         ? 'Geser untuk membaca poin-poin pentingnya secara berurutan.'
@@ -62,6 +108,8 @@ function makeSlideFromText(
           ? 'Simpan postingan ini dan bagikan pendapatmu di kolom komentar!'
           : 'Terapkan langkah ini secara konsisten untuk hasil yang lebih maksimal.';
   }
+
+  const words = cleanText.split(/\s+/).filter(Boolean);
 
   const keywords = words
     .map((w) => w.replace(/[^a-zA-Z0-9À-ÿ]/g, ''))
@@ -100,7 +148,10 @@ export function createMockCarousel(
   audioOverrides?: Partial<CarouselProject['audio']>
 ): CarouselProject {
   const blocks = splitScriptIntoBlocks(script);
-  const count = Math.max(3, Math.min(12, slideCount));
+  const count = Math.max(
+    3,
+    Math.min(12, Math.max(slideCount, blocks.length))
+  );
 
   // Slide 1 khusus mengambil blok ke-0 (Hook/Judul)
   const hookBlock = blocks[0];
@@ -170,6 +221,9 @@ ATURAN WAJIB:
 3. Slide 3 sampai ${slideCount - 1} (role: "point") masing-masing membahas satu poin berikutnya secara berurutan.
 4. Slide ${slideCount} (role: "cta") berisi kalimat penutup/ajakan interaksi.
 5. Gunakan pilihan kata asli dari naskah, jangan mengarang angka/klaim baru.
+6. Jangan memotong kata atau kalimat. Setiap headline maksimal 110 karakter dan bodyText maksimal 280 karakter.
+7. Jika satu poin terlalu panjang, pecah menjadi dua slide berurutan tanpa membuang isi.
+8. Pisahkan hanya pada batas kalimat atau klausa utuh; jangan mengakhiri kalimat secara paksa.
 
 Kembalikan HANYA JSON valid dengan format:
 {"slides":[{"slideNumber":1,"totalSlides":${slideCount},"role":"hook","duration":6,"headline":"...","keywords":["..."],"bodyText":"...","badgeText":"MULAI DARI SINI","supportType":"chip"}]}
@@ -183,20 +237,24 @@ ${script}`;
       const controller = new AbortController();
       // Naikkan timeout menjadi 45 detik agar CPU laptop sempat menyelesaikan generasi
       const timeout = setTimeout(() => controller.abort(), 45_000);
-      const response = await fetch(`${baseUrl}/api/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          prompt,
-          stream: false,
-          format: 'json',
-          keep_alive: '10m',
-          options: { temperature: 0.1, num_ctx: 2048, num_predict: 1200 },
-        }),
-      });
-      clearTimeout(timeout);
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model,
+            prompt,
+            stream: false,
+            format: 'json',
+            keep_alive: '10m',
+            options: { temperature: 0.1, num_ctx: 2048, num_predict: 1200 },
+          }),
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
       if (!response.ok) throw new Error(`Ollama HTTP ${response.status}`);
 
       const data = (await response.json()) as { response?: string };
@@ -209,12 +267,38 @@ ${script}`;
 
       // Penjaga anti-duplikasi: pastikan Slide 1 dan Slide 2 tidak sama
       if (Array.isArray(parsed.slides) && parsed.slides.length >= 2) {
-        const s1 = String(parsed.slides[0]?.headline || '').toLowerCase().trim();
-        const s2 = String(parsed.slides[1]?.headline || '').toLowerCase().trim();
-        if (s1 && s2 && (s1 === s2 || s2.startsWith(s1.slice(0, 15)))) {
-          const fallbackBlock = blocks[1] || blocks[0];
+        const firstSlide = parsed.slides[0];
+        const secondSlide = parsed.slides[1];
+        const firstHeadline = normalizeDuplicateText(firstSlide?.headline);
+        const secondHeadline = normalizeDuplicateText(secondSlide?.headline);
+        const firstBody = normalizeDuplicateText(firstSlide?.bodyText);
+        const secondBody = normalizeDuplicateText(secondSlide?.bodyText);
+        const firstContent = normalizeDuplicateText(
+          `${String(firstSlide?.headline || '')} ${String(firstSlide?.bodyText || '')}`
+        );
+        const secondContent = normalizeDuplicateText(
+          `${String(secondSlide?.headline || '')} ${String(secondSlide?.bodyText || '')}`
+        );
+        const duplicates =
+          (firstHeadline && firstHeadline === secondHeadline) ||
+          (firstBody && firstBody === secondBody) ||
+          (firstContent && firstContent === secondContent);
+
+        if (duplicates) {
+          const fallbackCandidates = [
+            ...blocks.slice(1),
+            'Pahami inti masalah audiens sebelum menyusun visual.',
+            'Sampaikan satu pesan kunci agar mudah diingat.',
+          ];
+          const fallbackBlock =
+            fallbackCandidates.find(
+              (block) =>
+                normalizeDuplicateText(
+                  makeSlideFromText(block, 2, parsed.slides.length, 'point').headline
+                ) !== firstHeadline
+            ) ?? 'Lanjutkan dengan langkah berikutnya secara bertahap.';
           const replacement = makeSlideFromText(fallbackBlock, 2, parsed.slides.length, 'point');
-          parsed.slides[1] = { ...parsed.slides[1], ...replacement };
+          parsed.slides[1] = { ...secondSlide, ...replacement };
         }
       }
 
@@ -243,4 +327,26 @@ ${script}`;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Ollama gagal menghasilkan storyboard valid');
+}
+
+export async function generateCarousel(
+  script: string,
+  slideCount: number,
+  aspectRatio: '4:5' | '9:16' | '1:1',
+  brandOverrides?: Partial<CarouselProject['brand']>,
+  characterOverrides?: Partial<CarouselProject['character']>,
+  audioOverrides?: Partial<CarouselProject['audio']>
+): Promise<CarouselProject> {
+  try {
+    return await generateCarouselWithOllama(script, slideCount, aspectRatio);
+  } catch {
+    return createMockCarousel(
+      script,
+      slideCount,
+      aspectRatio,
+      brandOverrides,
+      characterOverrides,
+      audioOverrides
+    );
+  }
 }

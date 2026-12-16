@@ -1,16 +1,14 @@
-# MotionForge
+# MotionForge — AI Carousel Studio
 
-MotionForge adalah studio web untuk membuat motion graphic dari preset atau prompt, meninjau animasi, mengedit scene, lalu mengekspornya sebagai video.
+MotionForge adalah studio web untuk membuat carousel edukatif dari naskah, mengedit setiap slide secara langsung, mempreview animasi, dan mengekspor seluruh slide sebagai video MP4 dalam satu paket ZIP.
 
 ## Persyaratan
 
 - Node.js `^20.19.0` atau `>=22.12.0`
 - npm
-- Browser modern. Ekspor MP4 memerlukan dukungan WebCodecs dan encoder AVC/H.264; jika tidak tersedia, aplikasi mencoba ekspor WebM melalui MediaRecorder.
+- Browser modern dengan dukungan WebCodecs dan encoder H.264 untuk ekspor MP4. Chrome atau Edge versi terbaru direkomendasikan.
 
-## Menjalankan aplikasi
-
-Di Windows PowerShell, dari folder proyek:
+## Menjalankan
 
 ```powershell
 npm install
@@ -18,93 +16,55 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
-Buka [http://localhost:5173](http://localhost:5173). Perintah `npm run dev` menjalankan frontend Vite dan API Express. API berjalan pada port `3001` secara default.
+Buka `http://localhost:5173`. API berjalan di `http://localhost:3001`.
 
-### Mengaktifkan AI
-
-Tanpa konfigurasi provider, aplikasi otomatis memakai **Mode Demo Offline**. Demo cocok untuk mencoba alur kerja, tetapi hasilnya simulasi berbasis aturan—bukan generasi AI bebas.
-
-Untuk memakai Gemini, isi `.env`:
+Tanpa Ollama, aplikasi otomatis memakai generator mock lokal. Untuk menggunakan Ollama:
 
 ```env
-AI_PROVIDER=gemini
-GEMINI_API_KEY=isi_api_key_anda
-GEMINI_MODEL=gemini-2.5-flash
-```
-
-Simpan `.env`, lalu mulai ulang server. Jangan membagikan atau memasukkan API key ke source control.
-
-Sebagai alternatif, provider Ollama dapat dipilih melalui `.env`:
-
-```env
-AI_PROVIDER=ollama
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen2.5-coder:3b
 ```
 
-Pastikan Ollama berjalan dan model yang dipilih sudah tersedia secara lokal. MotionForge memakai JSON terstruktur, temperature 0.2, context 4096, output maksimal 1536 token, dan menjaga model tetap hangat selama 10 menit. Bila koneksi Ollama terputus, generasi otomatis beralih ke Mock Demo dan memberi tahu pengguna; kesalahan model/API lainnya tetap ditampilkan.
+## Alur Utama
 
-## Cara menggunakan
+1. Masukkan naskah/topik dan pilih jumlah slide serta rasio.
+2. Atur brand, karakter, warna, font, dan audio.
+3. Generate carousel melalui Ollama atau fallback mock.
+4. Edit headline, body, badge, dan keyword slide aktif langsung dari panel Quick Editor.
+5. Preview, putar, jeda, mute, atau scrub timeline.
+6. Tambah atau hapus slide, lalu reset draft bila ingin kembali ke contoh awal.
+7. Ekspor seluruh slide sebagai ZIP MP4, termasuk versi tanpa suara bila diaktifkan.
+8. Batalkan ekspor kapan saja saat proses encoding berjalan.
+9. Bila server tidak tersedia, aplikasi otomatis membuat carousel langsung di browser.
+10. Pasang aplikasi melalui Add to Home Screen untuk membuka kembali dalam mode offline.
 
-### Membuat animasi dari prompt
+Draft, Brand Kit, karakter, dan pengaturan terakhir disimpan otomatis ke `localStorage`. Logo dan maskot dikompres otomatis maksimal 512×512 px sebelum disimpan.
 
-1. Pada panel kiri, pilih tab **Buat (AI)**.
-2. Tulis deskripsi minimal 3 karakter. Contoh: `logo reveal minimalis warna hijau, 4 detik, 1:1`.
-3. Atur rasio, durasi, FPS, palet warna, dan font. Pilihan FPS yang tersedia adalah 24, 30, dan 60.
-4. Aktifkan **Mode Demo Offline** untuk mencoba tanpa API key, atau gunakan provider AI yang sudah dikonfigurasi.
-5. Klik **Generate**. Hasilnya akan dimuat ke preview dan otomatis masuk ke riwayat proyek lokal.
-
-Klik **Variasi** untuk membuat alternatif gaya dari prompt, atau gunakan **Perbaiki Scene Aktif** untuk meminta perubahan pada scene yang sedang terbuka. Anda juga dapat memilih contoh prompt cepat di bawah formulir.
-
-### Memakai preset dan mengedit scene
-
-- Buka tab **Preset** di panel kiri untuk memilih scene siap pakai.
-- Area tengah menyediakan preview, play/pause, loop, kecepatan, langkah per frame, scrub waktu, dan pilihan rasio.
-- Panel kanan menyediakan **Edit Cepat**, daftar elemen/layer, pengaturan easing dan durasi animasi utama, serta **Editor JSON**.
-- Pada Editor JSON, klik **Terapkan Perubahan JSON** untuk memvalidasi dan menerapkan perubahan.
-- Klik **Brand Kit** di bilah atas untuk mengatur identitas brand dan, bila diinginkan, menerapkannya ke scene aktif.
-
-### Menyimpan, membuka, dan membuat backup
-
-- Klik **Simpan** untuk menyimpan scene ke riwayat proyek.
-- Klik **Jadikan Template** untuk menyimpan scene sebagai template internal.
-- Buka tab **Riwayat** untuk membuka, menduplikasi, atau menghapus proyek dan template.
-- Di tab **Riwayat**, gunakan **Ekspor Backup** atau **Impor Backup** untuk memindahkan data proyek dan template melalui file JSON.
-
-Data proyek, template, dan Brand Kit disimpan di IndexedDB pada browser/perangkat ini. Data tidak otomatis tersinkron ke cloud. Ekspor backup secara berkala jika data perlu dipindahkan atau dicadangkan.
-
-### Mengekspor video
-
-1. Pilih atau buat scene, lalu pastikan preview dan pengaturannya sudah sesuai.
-2. Klik **Ekspor Video** di bilah atas.
-3. Pantau persentase progres. Klik **Batal** untuk menghentikan ekspor.
-4. Setelah selesai, browser akan mengunduh file video.
-
-Ekspor merender scene pada ukuran output terpisah dari ukuran preview:
-
-| Rasio | Resolusi ekspor |
-| --- | ---: |
-| 16:9 | 1920 × 1080 |
-| 9:16 | 1080 × 1920 |
-| 1:1 | 1080 × 1080 |
-| 4:5 | 1080 × 1350 |
-
-MP4 menggunakan WebCodecs dengan encoder AVC/H.264. Jika dukungan tersebut tidak tersedia, aplikasi mencoba membuat WebM memakai MediaRecorder. Fallback MediaRecorder berjalan mendekati waktu nyata dan performa perangkat/browser dapat memengaruhi kelancaran frame; aplikasi tidak dapat menjamin fallback ini bebas frame drop. Ekspor GIF belum tersedia.
-
-Untuk menyimpan spesifikasi scene alih-alih video, gunakan tombol **.json** di bilah atas.
-
-## Perintah pengembangan
+## Perintah
 
 ```powershell
 npm run dev
 npm test
 npm run lint
 npm run build
+npm run preview
 ```
 
-## Batasan saat ini
+## Struktur
 
-- Mode Demo Offline menghasilkan variasi berdasarkan aturan sederhana; gunakan Gemini atau Ollama untuk generasi AI.
-- MP4/WebM berisi video tanpa alur audio.
-- Ekspor video memerlukan sumber daya browser/perangkat dan dapat memakan waktu, khususnya pada resolusi tinggi atau FPS besar.
-- Dukungan codec berbeda antar browser. Jika MP4 tidak tersedia, aplikasi mencoba WebM; GIF belum didukung.
+- `src/App.tsx` — UI dan state studio.
+- `src/schema/carousel.ts` — schema Zod proyek carousel.
+- `src/engine/renderer.ts` — rendering Canvas 2D.
+- `src/engine/audioSynth.ts` — audio sintetis.
+- `src/engine/exporter.ts` — encoding WebCodecs dan paket ZIP.
+- `src/engine/localSplitter.ts` — pemecahan naskah offline tanpa server.
+- `server/index.ts` — API Express.
+- `server/providers/carousel.ts` — generasi Ollama, validasi, dan fallback mock.
+
+## Batasan
+
+- Ekspor MP4 memerlukan WebCodecs dan H.264.
+- Audio hasil ekspor bersifat sintetis dan tidak memakai aset eksternal.
+- Draft tersimpan lokal pada browser dan tidak tersinkron ke cloud.
+- Ekspor dapat dibatalkan, tetapi proses kompresi ZIP akhir tidak dapat dihentikan setelah encoding selesai.
+- PWA menyimpan aset aplikasi setelah kunjungan pertama; generasi offline memakai splitter lokal dan tidak memerlukan API.
