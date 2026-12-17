@@ -85,6 +85,67 @@ interface CarouselDraft {
   slideCount: number;
 }
 
+interface TextColorControlsProps {
+  value?: string;
+  allowInherit?: boolean;
+  onChange: (value?: string) => void;
+}
+
+function TextColorControls({
+  value,
+  allowInherit = false,
+  onChange,
+}: TextColorControlsProps) {
+  const customColor =
+    value && /^#[0-9a-f]{6}$/i.test(value) ? value : '#0f172a';
+
+  return (
+    <div className="text-color-controls">
+      {allowInherit && (
+        <button
+          type="button"
+          className={!value ? 'active' : ''}
+          aria-pressed={!value}
+          onClick={() => onChange(undefined)}
+        >
+          Ikuti Tema
+        </button>
+      )}
+      <button
+        type="button"
+        className={value === 'auto' || (!allowInherit && !value) ? 'active' : ''}
+        aria-pressed={value === 'auto' || (!allowInherit && !value)}
+        onClick={() => onChange(allowInherit ? 'auto' : undefined)}
+      >
+        Otomatis
+      </button>
+      <button
+        type="button"
+        className={value === '#0f172a' ? 'active' : ''}
+        aria-pressed={value === '#0f172a'}
+        onClick={() => onChange('#0f172a')}
+      >
+        Gelap
+      </button>
+      <button
+        type="button"
+        className={value === '#f8fafc' ? 'active' : ''}
+        aria-pressed={value === '#f8fafc'}
+        onClick={() => onChange('#f8fafc')}
+      >
+        Terang
+      </button>
+      <label className="custom-text-color" aria-label="Warna teks bebas">
+        <input
+          type="color"
+          value={customColor}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+
 function loadDraft(): CarouselDraft | null {
   if (typeof localStorage === 'undefined') return null;
 
@@ -724,6 +785,11 @@ export function App() {
               <label>Stabilo <input type="color" value={project.brand.accentColor} onChange={(event) => updateBrand('accentColor', event.target.value)} /></label>
               <label>Latar <input type="color" value={project.brand.bgColor} onChange={(event) => updateBrand('bgColor', event.target.value)} /></label>
             </div>
+            <label>Warna Teks Global</label>
+            <TextColorControls
+              value={project.brand.textColor}
+              onChange={(textColor) => updateBrand('textColor', textColor)}
+            />
             <label>Gaya font</label>
             <select value={project.brand.fontStyle} onChange={(event) => updateBrand('fontStyle', event.target.value as CarouselProject['brand']['fontStyle'])}>
               <option value="modern_bold">Modern Bold</option>
@@ -922,6 +988,14 @@ export function App() {
                   />
                 </label>
               </div>
+              <label>Warna Teks Slide</label>
+              <TextColorControls
+                value={activeSlideData.textColor}
+                allowInherit
+                onChange={(textColor) =>
+                  updateActiveSlide('textColor', textColor)
+                }
+              />
               {activeSlideData.role === 'point' && (
                 <div className="field-grid">
                   <label>

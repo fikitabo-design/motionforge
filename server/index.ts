@@ -84,6 +84,7 @@ app.post('/api/generate-carousel', async (req, res) => {
       primaryColor: z.string().optional(),
       accentColor: z.string().optional(),
       bgColor: z.string().optional(),
+      textColor: z.string().optional(),
       fontStyle: z.enum(['modern_bold', 'editorial', 'playful']).optional(),
     }).optional(),
     character: z.object({

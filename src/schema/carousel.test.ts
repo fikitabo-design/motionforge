@@ -54,10 +54,27 @@ describe('CarouselProjectSchema', () => {
         },
       ],
     });
+
     expect(withVisuals.slides[0]).toMatchObject({
       layoutVariant: 'split_card',
       icon: 'wallet',
     });
+  });
+
+  it('menerima warna teks global dan override per slide', () => {
+    const parsed = CarouselProjectSchema.parse({
+      ...validProject,
+      brand: { ...validProject.brand, textColor: '#f8fafc' },
+      slides: [
+        {
+          ...validProject.slides[0],
+          textColor: '#0f172a',
+        },
+      ],
+    });
+
+    expect(parsed.brand.textColor).toBe('#f8fafc');
+    expect(parsed.slides[0].textColor).toBe('#0f172a');
   });
 
   it('menolak layoutVariant yang tidak dikenal', () => {

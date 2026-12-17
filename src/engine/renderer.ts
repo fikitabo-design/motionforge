@@ -149,6 +149,72 @@ function easeOutBack(value: number) {
   return 1 + c3 * Math.pow(clamped - 1, 3) + c1 * Math.pow(clamped - 1, 2);
 }
 
+function parseHexColor(color: string): [number, number, number] | null {
+  const hex = color.trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(hex)) {
+    return [
+      parseInt(hex[0] + hex[0], 16),
+      parseInt(hex[1] + hex[1], 16),
+      parseInt(hex[2] + hex[2], 16),
+    ];
+  }
+  if (/^[0-9a-f]{6}$/i.test(hex) || /^[0-9a-f]{8}$/i.test(hex)) {
+    return [
+      parseInt(hex.slice(0, 2), 16),
+      parseInt(hex.slice(2, 4), 16),
+      parseInt(hex.slice(4, 6), 16),
+    ];
+  }
+  return null;
+}
+
+function getRelativeLuminance(color: string): number {
+  const rgb = parseHexColor(color);
+  if (!rgb) return 1;
+  const channels = rgb.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928
+      ? value / 12.92
+      : Math.pow((value + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function getAutoTextColor(backgroundColor: string): string {
+  return getRelativeLuminance(backgroundColor) < 0.45 ? '#f8fafc' : '#0f172a';
+}
+
+function getContrastingTextColor(
+  backgroundColor: string,
+  preferredColor: string
+): string {
+  const backgroundLuminance = getRelativeLuminance(backgroundColor);
+  const preferredLuminance = getRelativeLuminance(preferredColor);
+  const contrast =
+    (Math.max(backgroundLuminance, preferredLuminance) + 0.05) /
+    (Math.min(backgroundLuminance, preferredLuminance) + 0.05);
+  return contrast >= 4.5
+    ? preferredColor
+    : getAutoTextColor(backgroundColor);
+}
+
+function resolveTextColor(
+  project: CarouselProject,
+  slide: SlideSpec
+): string {
+  const slideTextColor = slide.textColor;
+  if (slideTextColor === 'auto') {
+    return getAutoTextColor(project.brand.bgColor);
+  }
+  if (slideTextColor) {
+    return slideTextColor;
+  }
+  if (project.brand.textColor && project.brand.textColor !== 'auto') {
+    return project.brand.textColor;
+  }
+  return getAutoTextColor(project.brand.bgColor);
+}
+
 function drawBackdrop(
   ctx: CanvasRenderingContext2D,
   project: CarouselProject,
@@ -196,7 +262,8 @@ function drawHeaderAndFooter(
   project: CarouselProject,
   slide: SlideSpec,
   width: number,
-  height: number
+  height: number,
+  textColor: string
 ) {
   const margin = Math.round(width * 0.075);
   const headerY = 78;
@@ -216,7 +283,7 @@ function drawHeaderAndFooter(
     ctx.fillStyle = project.brand.primaryColor;
     roundedRect(ctx, margin, headerY - 32, 64, 64, 18);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = getContrastingTextColor(project.brand.primaryColor, textColor);
     ctx.font = '800 32px Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -230,7 +297,7 @@ function drawHeaderAndFooter(
   ctx.fillStyle = `${project.brand.primaryColor}14`;
   roundedRect(ctx, width - margin - pillW, headerY - pillH / 2, pillW, pillH, 24);
   ctx.fill();
-  ctx.fillStyle = project.brand.primaryColor;
+  ctx.fillStyle = textColor;
   ctx.font = '800 26px Inter, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -245,7 +312,8 @@ function drawHeaderAndFooter(
   ctx.lineTo(width - margin, footerY - 34);
   ctx.stroke();
 
-  ctx.fillStyle = '#64748b';
+  ctx.fillStyle = textColor;
+  ctx.globalAlpha = 0.72;
   ctx.font = '600 24px Inter, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(project.brand.handle || '@akunmu', margin, footerY);
@@ -309,6 +377,7 @@ function drawTextWithHighlighter(
   fontSize: number,
   fontFamily: string,
   accentColor: string,
+  textColor: string,
   timeInSeconds: number,
   revealWindow: number,
   lineHeightMultiplier: number,
@@ -361,7 +430,9 @@ function drawTextWithHighlighter(
         }
       }
 
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = isKeyword
+        ? getContrastingTextColor(accentColor, textColor)
+        : textColor;
       ctx.fillText(word, centerAlign ? x + wordWidth / 2 : x, y);
       x += wordWidth + ctx.measureText(' ').width;
     }
@@ -517,6 +588,7 @@ interface PointLayoutOptions {
   ctx: CanvasRenderingContext2D;
   project: CarouselProject;
   slide: SlideSpec;
+  textColor: string;
   width: number;
   height: number;
   time: number;
@@ -572,6 +644,7 @@ function drawPointText(
   fontWeight: number,
   fontFamily: string,
   accentColor: string,
+  textColor: string,
   time: number,
   revealWindow: number,
   centerAlign = false
@@ -596,6 +669,7 @@ function drawPointText(
     layout.fontSize,
     `${fontWeight} ${layout.fontSize}px ${fontFamily}`,
     accentColor,
+    textColor,
     time,
     revealWindow,
     layout.lineHeight,
@@ -607,6 +681,7 @@ function renderClassicLayout({
   ctx,
   project,
   slide,
+  textColor,
   width,
   height,
   time,
@@ -663,11 +738,13 @@ function renderClassicLayout({
     const pointNumber = pointNumberOffset + index + 1;
     const badgeX = cardX + 56;
     const badgeY = cardY + cardH / 2;
-    ctx.fillStyle = index === 1 ? project.brand.accentColor : `${project.brand.primaryColor}20`;
+    const badgeBackground =
+      index === 1 ? project.brand.accentColor : `${project.brand.primaryColor}20`;
+    ctx.fillStyle = badgeBackground;
     ctx.beginPath();
     ctx.arc(badgeX, badgeY, 30, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = index === 1 ? '#0f172a' : project.brand.primaryColor;
+    ctx.fillStyle = getContrastingTextColor(badgeBackground, textColor);
     ctx.font = '800 30px Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -685,6 +762,7 @@ function renderClassicLayout({
       700,
       '"Plus Jakarta Sans", Inter, sans-serif',
       project.brand.accentColor,
+      textColor,
       Math.max(0, time - index * 0.25),
       index === 0
         ? slide.duration * 0.35
@@ -698,6 +776,7 @@ function renderSplitCardLayout({
   ctx,
   project,
   slide,
+  textColor,
   width,
   height,
   time,
@@ -724,7 +803,7 @@ function renderSplitCardLayout({
     const cardY = startY + Math.floor(index / columns) * (cardH + gap);
     ctx.save();
     applyMoodAnimation(ctx, progress, project.audio.mood, cardX + cardW / 2, cardY + cardH / 2);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = getContrastingTextColor(project.brand.primaryColor, textColor);
     roundedRect(ctx, cardX, cardY, cardW, cardH, 24);
     ctx.fill();
     ctx.fillStyle = project.brand.primaryColor;
@@ -761,6 +840,7 @@ function renderSplitCardLayout({
       700,
       '"Plus Jakarta Sans", Inter, sans-serif',
       project.brand.accentColor,
+      textColor,
       Math.max(0, time - index * 0.22),
       slide.duration * 0.55
     );
@@ -772,6 +852,7 @@ function renderMinimalQuoteLayout({
   ctx,
   project,
   slide,
+  textColor,
   width,
   height,
   time,
@@ -814,6 +895,7 @@ function renderMinimalQuoteLayout({
       700,
       '"Plus Jakarta Sans", Inter, sans-serif',
       project.brand.accentColor,
+      textColor,
       Math.max(0, time - index * 0.18),
       slide.duration * 0.6
     );
@@ -825,6 +907,7 @@ function renderStatFocusLayout({
   ctx,
   project,
   slide,
+  textColor,
   width,
   height,
   time,
@@ -846,7 +929,7 @@ function renderStatFocusLayout({
     const rowY = startY + index * (rowH + gap);
     ctx.save();
     applyMoodAnimation(ctx, progress, project.audio.mood, contentX + contentW / 2, rowY + rowH / 2);
-    ctx.fillStyle = project.brand.primaryColor;
+    ctx.fillStyle = textColor;
     ctx.globalAlpha *= 0.12;
     ctx.font = '800 170px Inter, sans-serif';
     ctx.textAlign = 'left';
@@ -871,6 +954,7 @@ function renderStatFocusLayout({
       800,
       '"Plus Jakarta Sans", Inter, sans-serif',
       project.brand.accentColor,
+      textColor,
       Math.max(0, time - index * 0.2),
       slide.duration * 0.55
     );
@@ -883,6 +967,7 @@ function renderChecklistLayout({
   ctx,
   project,
   slide,
+  textColor,
   width,
   height,
   time,
@@ -916,6 +1001,7 @@ function renderChecklistLayout({
       700,
       '"Plus Jakarta Sans", Inter, sans-serif',
       project.brand.accentColor,
+      textColor,
       Math.max(0, time - index * 0.18),
       slide.duration * 0.55
     );
@@ -946,6 +1032,7 @@ export function renderSlideAtTime(
 ): void {
   const slide = project.slides[slideIndex];
   if (!slide) return;
+  const textColor = resolveTextColor(project, slide);
   const { width, height } = CAROUSEL_SIZES[project.aspectRatio];
   const isLandscape = project.aspectRatio === '16:9';
   const shouldRenderMascot =
@@ -955,7 +1042,7 @@ export function renderSlideAtTime(
   ctx.clearRect(0, 0, width, height);
 
   drawBackdrop(ctx, project, width, height, timeInSeconds);
-  drawHeaderAndFooter(ctx, project, slide, width, height);
+  drawHeaderAndFooter(ctx, project, slide, width, height, textColor);
 
   if (slide.role === 'hook') {
     const hasVisibleMascot = shouldRenderMascot && project.character.type !== 'none';
@@ -1014,6 +1101,7 @@ export function renderSlideAtTime(
       titleLayout.fontSize,
       `800 ${titleLayout.fontSize}px ${titleFontFamily}`,
       project.brand.accentColor,
+      textColor,
       timeInSeconds,
       slide.duration * 0.35,
       titleLayout.lineHeight,
@@ -1032,6 +1120,7 @@ export function renderSlideAtTime(
         bodyLayout.fontSize,
         `600 ${bodyLayout.fontSize}px ${bodyFontFamily}`,
         project.brand.accentColor,
+        textColor,
         timeInSeconds,
         slide.duration * 0.65,
         bodyLayout.lineHeight,
@@ -1120,6 +1209,7 @@ export function renderSlideAtTime(
       headlineLayout.fontSize,
       `800 ${headlineLayout.fontSize}px ${headlineFontFamily}`,
       project.brand.accentColor,
+      textColor,
       timeInSeconds,
       slide.duration * 0.35,
       headlineLayout.lineHeight,
@@ -1139,6 +1229,7 @@ export function renderSlideAtTime(
         bodyLayout.fontSize,
         `500 ${bodyLayout.fontSize}px ${bodyFontFamily}`,
         project.brand.accentColor,
+        textColor,
         timeInSeconds,
         slide.duration * 0.65,
         bodyLayout.lineHeight,
@@ -1171,7 +1262,7 @@ export function renderSlideAtTime(
       ctx.textBaseline = 'middle';
       ctx.fillText(act.icon, 0, -14);
 
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = getContrastingTextColor('#ffffff', textColor);
       ctx.font = '700 24px Inter, sans-serif';
       ctx.fillText(act.label, 0, 26);
       ctx.restore();
@@ -1205,7 +1296,7 @@ export function renderSlideAtTime(
       roundedRect(ctx, -pw / 2, -28, pw, 56, 28);
       ctx.stroke();
 
-      ctx.fillStyle = project.brand.primaryColor;
+      ctx.fillStyle = getContrastingTextColor('#ffffff', textColor);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(pillLabel, 0, 1);
@@ -1222,6 +1313,7 @@ export function renderSlideAtTime(
     ctx,
     project,
     slide,
+    textColor,
     width,
     height,
     time: timeInSeconds,

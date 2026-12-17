@@ -7,9 +7,17 @@ function createRecordingContext() {
   const renderedText: string[] = [];
   const translations: number[][] = [];
   const mascotPositions: number[][] = [];
-  const textDraws: { text: string; x: number; y: number; align: CanvasTextAlign; fontSize: number }[] = [];
+  const textDraws: {
+    text: string;
+    x: number;
+    y: number;
+    align: CanvasTextAlign;
+    fontSize: number;
+    fillStyle: string;
+  }[] = [];
   let textAlign: CanvasTextAlign = 'start';
   let fontSize = 0;
+  let fillStyle = '';
   const ellipse = vi.fn();
   const translate = vi.fn((x: number, y: number) => translations.push([x, y]));
   ellipse.mockImplementation(() => {
@@ -20,7 +28,7 @@ function createRecordingContext() {
     {
       fillText: vi.fn((text: string, x: number, y: number) => {
         renderedText.push(text);
-        textDraws.push({ text, x, y, align: textAlign, fontSize });
+        textDraws.push({ text, x, y, align: textAlign, fontSize, fillStyle });
         if (/^\d+$/.test(text)) numericText.push(text);
       }),
       measureText: vi.fn((text: string) => ({ width: text.length * 10 })),
@@ -38,6 +46,7 @@ function createRecordingContext() {
           const fontSizeMatch = /(\d+(?:\.\d+)?)px/.exec(String(value));
           if (fontSizeMatch) fontSize = Number(fontSizeMatch[1]);
         }
+        if (key === 'fillStyle' && typeof value === 'string') fillStyle = value;
         return Reflect.set(target, key, value, receiver);
       },
     }
@@ -212,6 +221,24 @@ describe('renderSlideAtTime', () => {
     const { context, renderedText } = createRecordingContext();
     renderSlideAtTime(context, project, 0, 5);
     expect(renderedText).not.toContain('?');
+  });
+
+  it('uses automatic contrast and per-slide text color overrides', () => {
+    const project = createProject('none');
+    project.brand.bgColor = '#0f172a';
+    project.slides[1].textColor = undefined;
+
+    const automatic = createRecordingContext();
+    renderSlideAtTime(automatic.context, project, 1, 5);
+    const automaticText = automatic.textDraws.find(({ text }) => text === 'First');
+    expect(automaticText?.fillStyle).toBe('#f8fafc');
+
+    project.brand.bgColor = '#f8fafc';
+    project.slides[1].textColor = '#ff00ff';
+    const manual = createRecordingContext();
+    renderSlideAtTime(manual.context, project, 1, 5);
+    const manualText = manual.textDraws.find(({ text }) => text === 'First');
+    expect(manualText?.fillStyle).toBe('#ff00ff');
   });
 
   it.each(['9:16', '16:9'] as const)(

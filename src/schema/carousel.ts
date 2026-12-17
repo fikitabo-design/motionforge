@@ -6,6 +6,7 @@ const BrandConfigSchema = z.object({
   primaryColor: z.string(),
   accentColor: z.string(),
   bgColor: z.string(),
+  textColor: z.string().optional(),
   fontStyle: z.enum(['modern_bold', 'editorial', 'playful']),
 });
 
@@ -36,6 +37,7 @@ const SlideSpecSchema = z.object({
     .enum(['classic', 'split_card', 'minimal_quote', 'stat_focus', 'checklist'])
     .default('classic'),
   icon: z.string().optional(),
+  textColor: z.string().optional(),
 });
 
 export const CarouselProjectSchema = z.object({
