@@ -5,6 +5,45 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const HEADLINE_MAX_LENGTH = 110;
 const BODY_MAX_LENGTH = 280;
 const SLIDE_TEXT_MAX_LENGTH = HEADLINE_MAX_LENGTH + BODY_MAX_LENGTH;
+const OLLAMA_TIMEOUT_MS = 180_000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function extractCarouselJson(text: string): Record<string, unknown> {
+  const cleaned = text.replace(/```(?:json)?/gi, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end < start) {
+    throw new Error('Ollama tidak mengembalikan objek JSON carousel.');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'format JSON tidak dikenal';
+    throw new Error(`JSON carousel dari Ollama tidak valid: ${detail}`);
+  }
+
+  if (!isRecord(parsed)) {
+    throw new Error('Respons Ollama harus berupa objek JSON carousel.');
+  }
+  return parsed;
+}
+
+function readOllamaError(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed) && typeof parsed.error === 'string') {
+      return parsed.error;
+    }
+  } catch {
+    // Keep the HTTP status when Ollama does not return a JSON error body.
+  }
+  return text.trim().slice(0, 300);
+}
 
 function normalizeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -95,11 +134,6 @@ function makeSlideFromText(
     bodyText = normalizeText(`${headlineRemainder} ${bodyText}`);
   }
 
-  if (bodyText.length > BODY_MAX_LENGTH) {
-    const [bodyPart] = splitAtSafeBoundary(bodyText, BODY_MAX_LENGTH);
-    bodyText = bodyPart;
-  }
-
   if (!bodyText) {
     bodyText =
       role === 'hook'
@@ -142,7 +176,7 @@ function makeSlideFromText(
 export function createMockCarousel(
   script: string,
   slideCount: number,
-  aspectRatio: '4:5' | '9:16' | '1:1',
+  aspectRatio: '9:16' | '16:9',
   brandOverrides?: Partial<CarouselProject['brand']>,
   characterOverrides?: Partial<CarouselProject['character']>,
   audioOverrides?: Partial<CarouselProject['audio']>
@@ -197,7 +231,7 @@ export function createMockCarousel(
       fontStyle: 'modern_bold',
       ...brandOverrides,
     },
-    character: { type: 'floating_robot', ...characterOverrides },
+    character: { type: 'robot', offsetX: 0, offsetY: 0, ...characterOverrides },
     audio: { enabled: true, includeSilentVersion: true, mood: 'ceria', ...audioOverrides },
     slides,
   };
@@ -208,7 +242,7 @@ export function createMockCarousel(
 export async function generateCarouselWithOllama(
   script: string,
   slideCount: number,
-  aspectRatio: '4:5' | '9:16' | '1:1'
+  aspectRatio: '9:16' | '16:9'
 ): Promise<CarouselProject> {
   const baseUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
   const model = process.env.OLLAMA_MODEL || 'qwen2.5-coder:3b';
@@ -218,12 +252,13 @@ export async function generateCarouselWithOllama(
 ATURAN WAJIB:
 1. Slide 1 (role: "hook") HANYA berisi judul/pembuka dari paragraf pertama.
 2. Slide 2 (role: "point") WAJIB langsung membahas paragraf/poin kedua. DILARANG mengulang teks Slide 1!
-3. Slide 3 sampai ${slideCount - 1} (role: "point") masing-masing membahas satu poin berikutnya secara berurutan.
-4. Slide ${slideCount} (role: "cta") berisi kalimat penutup/ajakan interaksi.
-5. Gunakan pilihan kata asli dari naskah, jangan mengarang angka/klaim baru.
-6. Jangan memotong kata atau kalimat. Setiap headline maksimal 110 karakter dan bodyText maksimal 280 karakter.
-7. Jika satu poin terlalu panjang, pecah menjadi dua slide berurutan tanpa membuang isi.
-8. Pisahkan hanya pada batas kalimat atau klausa utuh; jangan mengakhiri kalimat secara paksa.
+  3. Setiap slide "point" menampilkan 2–4 kartu ringkas: headline adalah satu poin, lalu bodyText berisi 1–3 poin tambahan sebagai kalimat pendek terpisah.
+  4. Slide 3 sampai ${slideCount - 1} (role: "point") melanjutkan poin berikutnya secara berurutan; kelompokkan 2–4 poin terkait per slide tanpa mengulang.
+  5. Slide ${slideCount} (role: "cta") berisi kalimat penutup/ajakan interaksi.
+  6. Gunakan pilihan kata asli dari naskah, jangan mengarang angka/klaim baru.
+  7. Jangan memotong kata atau kalimat. Setiap headline maksimal 110 karakter dan total bodyText maksimal 280 karakter.
+  8. Jika teks tidak muat, ringkas dengan tetap menjaga makna atau pindahkan poin utuh ke slide point berikutnya.
+  9. Pisahkan poin di bodyText dengan kalimat pendek; jangan mengakhiri kalimat secara paksa.
 
 Kembalikan HANYA JSON valid dengan format:
 {"slides":[{"slideNumber":1,"totalSlides":${slideCount},"role":"hook","duration":6,"headline":"...","keywords":["..."],"bodyText":"...","badgeText":"MULAI DARI SINI","supportType":"chip"}]}
@@ -233,42 +268,48 @@ ${script}`;
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), OLLAMA_TIMEOUT_MS);
     try {
-      const controller = new AbortController();
-      // Naikkan timeout menjadi 45 detik agar CPU laptop sempat menyelesaikan generasi
-      const timeout = setTimeout(() => controller.abort(), 45_000);
-      let response: Response;
-      try {
-        response = await fetch(`${baseUrl}/api/generate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model,
-            prompt,
-            stream: false,
-            format: 'json',
-            keep_alive: '10m',
-            options: { temperature: 0.1, num_ctx: 2048, num_predict: 1200 },
-          }),
-        });
-      } finally {
-        clearTimeout(timeout);
+      const response = await fetch(`${baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          prompt,
+          stream: false,
+          format: 'json',
+          think: false,
+          keep_alive: '10m',
+          options: { temperature: 0.1, num_ctx: 2048, num_predict: 1200 },
+        }),
+      });
+      const responseText = await response.text();
+      if (!response.ok) {
+        const detail = readOllamaError(responseText);
+        throw new Error(
+          `Ollama mengembalikan HTTP ${response.status}${detail ? `: ${detail}` : '.'}`
+        );
       }
-      if (!response.ok) throw new Error(`Ollama HTTP ${response.status}`);
 
-      const data = (await response.json()) as { response?: string };
-      const sanitized = (data.response || '').replace(/```(?:json)?/gi, '').trim();
-      const start = sanitized.indexOf('{');
-      const end = sanitized.lastIndexOf('}');
-      const parsed = JSON.parse(
-        start >= 0 && end >= start ? sanitized.slice(start, end + 1) : sanitized
-      );
+      let envelope: unknown;
+      try {
+        envelope = JSON.parse(responseText);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'format JSON tidak dikenal';
+        throw new Error(`Respons API Ollama bukan JSON yang valid: ${detail}`);
+      }
+      if (!isRecord(envelope) || typeof envelope.response !== 'string') {
+        throw new Error('Respons API Ollama tidak memiliki properti response berupa teks.');
+      }
+      const parsed = extractCarouselJson(envelope.response);
+      const parsedSlides = Array.isArray(parsed.slides) ? parsed.slides : null;
 
       // Penjaga anti-duplikasi: pastikan Slide 1 dan Slide 2 tidak sama
-      if (Array.isArray(parsed.slides) && parsed.slides.length >= 2) {
-        const firstSlide = parsed.slides[0];
-        const secondSlide = parsed.slides[1];
+      if (parsedSlides && parsedSlides.length >= 2) {
+        const firstSlide = parsedSlides[0];
+        const secondSlide = parsedSlides[1];
         const firstHeadline = normalizeDuplicateText(firstSlide?.headline);
         const secondHeadline = normalizeDuplicateText(secondSlide?.headline);
         const firstBody = normalizeDuplicateText(firstSlide?.bodyText);
@@ -294,11 +335,11 @@ ${script}`;
             fallbackCandidates.find(
               (block) =>
                 normalizeDuplicateText(
-                  makeSlideFromText(block, 2, parsed.slides.length, 'point').headline
+                  makeSlideFromText(block, 2, parsedSlides.length, 'point').headline
                 ) !== firstHeadline
             ) ?? 'Lanjutkan dengan langkah berikutnya secara bertahap.';
-          const replacement = makeSlideFromText(fallbackBlock, 2, parsed.slides.length, 'point');
-          parsed.slides[1] = { ...secondSlide, ...replacement };
+          const replacement = makeSlideFromText(fallbackBlock, 2, parsedSlides.length, 'point');
+          parsedSlides[1] = { ...secondSlide, ...replacement };
         }
       }
 
@@ -312,7 +353,7 @@ ${script}`;
           bgColor: '#f8fafc',
           fontStyle: 'modern_bold',
         },
-        character: { type: 'floating_robot' },
+        character: { type: 'robot', offsetX: 0, offsetY: 0 },
         audio: { enabled: true, includeSilentVersion: true, mood: 'ceria' },
         ...('brand' in parsed ? { brand: parsed.brand } : {}),
         ...('character' in parsed ? { character: parsed.character } : {}),
@@ -322,9 +363,21 @@ ${script}`;
 
       return project;
     } catch (error) {
-      lastError = error;
-      await sleep(200);
+      if (controller.signal.aborted) {
+        lastError = new Error(
+          `Ollama tidak merespons di ${baseUrl} dalam ${OLLAMA_TIMEOUT_MS / 1000} detik.`
+        );
+      } else if (error instanceof TypeError) {
+        lastError = new Error(
+          `Tidak dapat terhubung ke Ollama di ${baseUrl}. Pastikan Ollama sedang berjalan.`
+        );
+      } else {
+        lastError = error;
+      }
+    } finally {
+      clearTimeout(timeout);
     }
+    if (attempt < 1) await sleep(200);
   }
   throw lastError instanceof Error ? lastError : new Error('Ollama gagal menghasilkan storyboard valid');
 }
@@ -332,21 +385,16 @@ ${script}`;
 export async function generateCarousel(
   script: string,
   slideCount: number,
-  aspectRatio: '4:5' | '9:16' | '1:1',
+  aspectRatio: '9:16' | '16:9',
   brandOverrides?: Partial<CarouselProject['brand']>,
   characterOverrides?: Partial<CarouselProject['character']>,
   audioOverrides?: Partial<CarouselProject['audio']>
 ): Promise<CarouselProject> {
-  try {
-    return await generateCarouselWithOllama(script, slideCount, aspectRatio);
-  } catch {
-    return createMockCarousel(
-      script,
-      slideCount,
-      aspectRatio,
-      brandOverrides,
-      characterOverrides,
-      audioOverrides
-    );
-  }
+  const project = await generateCarouselWithOllama(script, slideCount, aspectRatio);
+  return CarouselProjectSchema.parse({
+    ...project,
+    brand: { ...project.brand, ...brandOverrides },
+    character: { ...project.character, ...characterOverrides },
+    audio: { ...project.audio, ...audioOverrides },
+  });
 }
