@@ -87,22 +87,18 @@ function splitLongUnit(unit: string): string[] {
   return blocks;
 }
 
-function splitSentences(text: string): string[] {
+function splitParagraphs(text: string): string[] {
   const normalized = text.trim().replace(/^buatkan isinya tentang:\s*/i, '').trim();
   if (!normalized) return [];
 
   const paragraphs = normalized.split(/\n+/).map(normalizeText).filter(Boolean);
-  const sentences: string[] = [];
-
-  for (const paragraph of paragraphs) {
-    const parts = paragraph
+  return paragraphs.flatMap((paragraph) => {
+    const sentences = paragraph
       .split(/(?<=[.!?])\s+/)
       .map(normalizeText)
       .filter(Boolean);
-    sentences.push(...parts);
-  }
-
-  return sentences.flatMap(splitLongUnit);
+    return splitLongUnit(sentences.join(' '));
+  });
 }
 
 function splitAtClauses(text: string): string[] {
@@ -110,6 +106,35 @@ function splitAtClauses(text: string): string[] {
     .split(/(?<=[,;:])\s+/)
     .map(normalizeText)
     .filter(Boolean);
+}
+
+function splitSlideText(text: string): { headline: string; bodyText: string } {
+  const cleanText = normalizeText(text);
+  const sentenceMatch = /^(.+?[.!?])(?=\s|$)/.exec(cleanText);
+  const firstSentence = sentenceMatch?.[1] ?? cleanText;
+  const remainingText = normalizeText(cleanText.slice(firstSentence.length));
+
+  let headline = firstSentence.replace(/[.!?]+$/, '');
+  let bodyText = remainingText;
+
+  if (headline.length > HEADLINE_MAX_LENGTH) {
+    const [headlinePart, headlineRemainder] = splitAtSafeBoundary(
+      headline,
+      HEADLINE_MAX_LENGTH
+    );
+    headline = headlinePart;
+    bodyText = normalizeText(`${headlineRemainder} ${bodyText}`);
+  }
+
+  return { headline, bodyText };
+}
+
+function fitsSlideText(text: string): boolean {
+  const parts = splitSlideText(text);
+  return (
+    parts.headline.length <= HEADLINE_MAX_LENGTH &&
+    parts.bodyText.length <= BODY_MAX_LENGTH
+  );
 }
 
 function ensureMinimumUnits(units: string[]): string[] {
@@ -134,16 +159,23 @@ function packUnits(units: string[], targetCount: number): string[] {
   const packed = [...units];
 
   while (packed.length > targetCount) {
-    let mergeIndex = 0;
+    let mergeIndex = -1;
     let shortestLength = Number.POSITIVE_INFINITY;
 
     for (let index = 0; index < packed.length - 1; index++) {
       const combinedLength = packed[index].length + packed[index + 1].length + 1;
-      if (combinedLength < shortestLength) {
+      const combinedText = normalizeText(`${packed[index]} ${packed[index + 1]}`);
+      if (
+        combinedLength <= SLIDE_TEXT_MAX_LENGTH &&
+        combinedLength < shortestLength &&
+        fitsSlideText(combinedText)
+      ) {
         shortestLength = combinedLength;
         mergeIndex = index;
       }
     }
+
+    if (mergeIndex < 0) break;
 
     packed.splice(
       mergeIndex,
@@ -177,25 +209,8 @@ function makeSlide(
   role: CarouselProject['slides'][number]['role']
 ): CarouselProject['slides'][number] {
   const cleanText = normalizeText(text);
-  const sentenceMatch = /^(.+?[.!?])(?=\s|$)/.exec(cleanText);
-  const firstSentence = sentenceMatch?.[1] ?? cleanText;
-  const remainder = normalizeText(cleanText.slice(firstSentence.length));
-
-  let headline = firstSentence.replace(/[.!?]+$/, '');
-  let bodyText = remainder;
-
-  if (headline.length > HEADLINE_MAX_LENGTH) {
-    const [headlinePart, headlineRemainder] = splitAtSafeBoundary(
-      headline,
-      HEADLINE_MAX_LENGTH
-    );
-    headline = headlinePart;
-    bodyText = normalizeText(`${headlineRemainder} ${bodyText}`);
-  }
-
-  if (bodyText.length > BODY_MAX_LENGTH) {
-    [bodyText] = splitAtSafeBoundary(bodyText, BODY_MAX_LENGTH);
-  }
+  const { headline, bodyText: splitBodyText } = splitSlideText(cleanText);
+  let bodyText = splitBodyText;
 
   if (!bodyText) {
     bodyText =
@@ -228,6 +243,7 @@ function makeSlide(
     supportType: (['chip', 'progress_ring', 'highlight_box', 'icon_badge'][
       (slideNumber - 1) % 4
     ] as CarouselProject['slides'][number]['supportType']),
+    layoutVariant: 'classic',
   };
 }
 
@@ -239,8 +255,34 @@ export function splitScriptLocally(
     MIN_SLIDES,
     Math.min(MAX_SLIDES, Math.round(options.slideCount ?? 5))
   );
-  const sentences = ensureMinimumUnits(splitSentences(input));
-  const units = packUnits(sentences, requestedCount);
+  const paragraphCount = input
+    .trim()
+    .replace(/^buatkan isinya tentang:\s*/i, '')
+    .split(/\n+/)
+    .map(normalizeText)
+    .filter(Boolean).length;
+  const points = ensureMinimumUnits(splitParagraphs(input));
+  let units: string[];
+
+  if (paragraphCount >= 8 && points.length >= 4) {
+    const middlePoints = points.slice(1, -1);
+    const minPointSlides = Math.ceil(middlePoints.length / 4);
+    const maxPointSlides = Math.floor(middlePoints.length / 2);
+    const desiredSlideCount = Math.max(4, Math.min(6, requestedCount));
+    const desiredPointSlides = Math.max(2, desiredSlideCount - 2);
+    const pointSlideCount = Math.max(
+      minPointSlides,
+      Math.min(maxPointSlides, desiredPointSlides)
+    );
+    units = [
+      points[0],
+      ...packUnits(middlePoints, pointSlideCount),
+      points[points.length - 1],
+    ];
+  } else {
+    units = packUnits(points, requestedCount);
+  }
+
   const slides = units.map((unit, index) => {
     const role: CarouselProject['slides'][number]['role'] =
       index === 0 ? 'hook' : index === units.length - 1 ? 'cta' : 'point';
@@ -248,7 +290,7 @@ export function splitScriptLocally(
   });
 
   const project: CarouselProject = {
-    aspectRatio: options.aspectRatio ?? '4:5',
+    aspectRatio: options.aspectRatio ?? '9:16',
     fps: 30,
     brand: {
       handle: '@akunmu',
@@ -258,7 +300,7 @@ export function splitScriptLocally(
       fontStyle: 'modern_bold',
       ...options.brand,
     },
-    character: { type: 'floating_robot', ...options.character },
+    character: { type: 'robot', offsetX: 0, offsetY: 0, ...options.character },
     audio: {
       enabled: true,
       includeSilentVersion: true,

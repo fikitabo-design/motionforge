@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CarouselProjectSchema } from './carousel';
 
 const validProject = {
-  aspectRatio: '4:5',
+  aspectRatio: '9:16',
   fps: 30,
   brand: {
     handle: '@motionforge',
@@ -11,7 +11,7 @@ const validProject = {
     bgColor: '#f8fafc',
     fontStyle: 'modern_bold',
   },
-  character: { type: 'floating_robot' },
+  character: { type: 'robot', offsetX: 0, offsetY: 0 },
   audio: {
     enabled: true,
     includeSilentVersion: true,
@@ -34,7 +34,39 @@ const validProject = {
 
 describe('CarouselProjectSchema', () => {
   it('menerima project carousel valid', () => {
-    expect(CarouselProjectSchema.parse(validProject)).toEqual(validProject);
+    expect(CarouselProjectSchema.parse(validProject)).toEqual({
+      ...validProject,
+      slides: [{ ...validProject.slides[0], layoutVariant: 'classic' }],
+    });
+  });
+
+  it('memberi default layout classic dan menerima ikon opsional', () => {
+    const parsed = CarouselProjectSchema.parse(validProject);
+    expect(parsed.slides[0]).toMatchObject({ layoutVariant: 'classic' });
+
+    const withVisuals = CarouselProjectSchema.parse({
+      ...validProject,
+      slides: [
+        {
+          ...validProject.slides[0],
+          layoutVariant: 'split_card',
+          icon: 'wallet',
+        },
+      ],
+    });
+    expect(withVisuals.slides[0]).toMatchObject({
+      layoutVariant: 'split_card',
+      icon: 'wallet',
+    });
+  });
+
+  it('menolak layoutVariant yang tidak dikenal', () => {
+    expect(
+      CarouselProjectSchema.safeParse({
+        ...validProject,
+        slides: [{ ...validProject.slides[0], layoutVariant: 'unknown' }],
+      }).success
+    ).toBe(false);
   });
 
   it('menolak durasi slide di luar batas 6-8 detik', () => {
@@ -54,8 +86,54 @@ describe('CarouselProjectSchema', () => {
   it('menolak rasio dan FPS yang tidak didukung', () => {
     expect(
       CarouselProjectSchema.safeParse({ ...validProject, aspectRatio: '16:9' }).success
-    ).toBe(false);
+    ).toBe(true);
+    expect(CarouselProjectSchema.safeParse({ ...validProject, aspectRatio: '4:5' }).success).toBe(
+      false
+    );
     expect(CarouselProjectSchema.safeParse({ ...validProject, fps: 60 }).success).toBe(false);
+  });
+
+  it('menerima tipe maskot dan offset default 0 hingga rentang ±300', () => {
+    expect(
+      CarouselProjectSchema.parse({
+        ...validProject,
+        character: { type: 'robot' },
+      }).character
+    ).toMatchObject({ offsetX: 0, offsetY: 0 });
+    expect(
+      CarouselProjectSchema.parse({
+        ...validProject,
+        character: { type: 'custom', offsetX: -300, offsetY: 300 },
+      }).character
+    ).toMatchObject({ type: 'custom', offsetX: -300, offsetY: 300 });
+    expect(
+      CarouselProjectSchema.parse({
+        ...validProject,
+        character: { type: 'none' },
+      }).character
+    ).toMatchObject({ type: 'none', offsetX: 0, offsetY: 0 });
+
+    expect(
+      CarouselProjectSchema.parse({
+        ...validProject,
+        character: { ...validProject.character, offsetX: -300, offsetY: 300 },
+      }).character
+    ).toMatchObject({ offsetX: -300, offsetY: 300 });
+
+    for (const offset of [-301, 301]) {
+      expect(
+        CarouselProjectSchema.safeParse({
+          ...validProject,
+          character: { ...validProject.character, offsetX: offset },
+        }).success
+      ).toBe(false);
+      expect(
+        CarouselProjectSchema.safeParse({
+          ...validProject,
+          character: { ...validProject.character, offsetY: offset },
+        }).success
+      ).toBe(false);
+    }
   });
 
   it('menampung headline hingga 110 karakter dan bodyText hingga 280 karakter', () => {

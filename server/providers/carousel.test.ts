@@ -13,6 +13,13 @@ const script = [
   'Simpan dan bagikan konten ini untuk dipraktikkan.',
 ].join('\n');
 
+function ollamaResponse(payload: string) {
+  return {
+    ok: true,
+    text: async () => JSON.stringify({ response: payload }),
+  };
+}
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -20,7 +27,7 @@ afterEach(() => {
 
 describe('carousel generation', () => {
   it('memecah naskah menjadi slide berbeda dan menjaga durasi 6-8 detik', () => {
-    const project = createMockCarousel(script, 5, '4:5');
+    const project = createMockCarousel(script, 5, '9:16');
 
     expect(project.slides).toHaveLength(5);
     expect(project.slides[0].headline).toContain('Kenali kebutuhan audiens');
@@ -33,9 +40,46 @@ describe('carousel generation', () => {
 
   it('membatasi jumlah slide antara 3 dan 12', () => {
     expect(
-      createMockCarousel('Satu poin singkat yang jelas.', 2, '1:1').slides
+      createMockCarousel('Satu poin singkat yang jelas.', 2, '16:9').slides
     ).toHaveLength(3);
     expect(createMockCarousel(script, 20, '9:16').slides).toHaveLength(12);
+  });
+
+  it('mempertahankan rasio landscape dan default robot', () => {
+    const project = createMockCarousel(script, 5, '16:9');
+
+    expect(project.aspectRatio).toBe('16:9');
+    expect(project.character).toMatchObject({
+      type: 'robot',
+      offsetX: 0,
+      offsetY: 0,
+    });
+  });
+
+  it('memilih layout bervariasi dan ikon kontekstual untuk slide point', () => {
+    const project = createMockCarousel(
+      [
+        'Kenali kebutuhan audiens.',
+        'Atur anggaran gaji dan uang operasional.',
+        'Catat waktu deadline untuk setiap tugas.',
+        'Waspadai kesalahan berulang saat menyusun konten.',
+        'Simpan dan bagikan panduan ini.',
+      ].join('\n'),
+      5,
+      '9:16'
+    );
+    const pointSlides = project.slides.filter((slide) => slide.role === 'point');
+
+    expect(pointSlides.map((slide) => slide.layoutVariant)).toEqual([
+      'classic',
+      'split_card',
+      'minimal_quote',
+    ]);
+    expect(pointSlides.map((slide) => slide.icon)).toEqual([
+      'wallet',
+      'clock',
+      'warning',
+    ]);
   });
 
   it('mengganti slide 1 dan 2 bila Ollama menghasilkan headline duplikat', async () => {
@@ -51,19 +95,25 @@ describe('carousel generation', () => {
       supportType: 'chip',
     }));
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ response: JSON.stringify({ slides: duplicateSlides }) }),
-      })
+    const fetchMock = vi.fn().mockResolvedValue(
+      ollamaResponse(JSON.stringify({ slides: duplicateSlides }))
     );
+    vi.stubGlobal('fetch', fetchMock);
 
-    const project = await generateCarouselWithOllama(script, 5, '4:5');
+    const project = await generateCarouselWithOllama(script, 5, '9:16');
+    const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+      format: string;
+      prompt: string;
+    };
 
     expect(project.slides[0].headline).toBe('Headline sama');
     expect(project.slides[1].headline).toContain('Susun satu pesan utama');
     expect(project.slides[1].headline).not.toBe(project.slides[0].headline);
+    expect(project.character.type).toBe('robot');
+    expect(requestBody.prompt).toContain('2–4 kartu ringkas');
+    expect(requestBody.prompt).toContain('layoutVariant');
+    expect(requestBody.prompt).toContain('icon kontekstual');
+    expect(requestBody.format).toBe('json');
   });
 
   it('mengganti isi slide 2 bila kontennya sama meski headline berbeda', async () => {
@@ -82,12 +132,11 @@ describe('carousel generation', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ response: JSON.stringify({ slides: duplicateSlides }) }),
+        ...ollamaResponse(JSON.stringify({ slides: duplicateSlides })),
       })
     );
 
-    const project = await generateCarouselWithOllama(script, 5, '4:5');
+    const project = await generateCarouselWithOllama(script, 5, '9:16');
 
     expect(project.slides[1].headline).toContain('Susun satu pesan utama');
     expect(project.slides[1].bodyText).not.toBe(project.slides[0].bodyText);
@@ -114,24 +163,46 @@ describe('carousel generation', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ response: JSON.stringify({ slides }) }),
+        ...ollamaResponse(JSON.stringify({ slides })),
       })
     );
 
-    const project = await generateCarouselWithOllama(script, 5, '4:5');
+    const project = await generateCarouselWithOllama(script, 5, '9:16');
 
     expect(project.slides[1].headline).toBe('Panduan membuat konten berkualitas');
   });
 
-  it('fallback ke mock ketika Ollama tidak dapat dijangkau', async () => {
+  it('includes fenced JSON and validates the resulting carousel', async () => {
+    const slides = Array.from({ length: 5 }, (_, index) => ({
+      slideNumber: index + 1,
+      totalSlides: 5,
+      role: index === 0 ? 'hook' : index === 4 ? 'cta' : 'point',
+      duration: 6,
+      headline: `Headline ${index + 1}`,
+      keywords: ['konten'],
+      bodyText: `Isi slide ${index + 1}`,
+      badgeText: index === 0 ? 'MULAI DARI SINI' : `POIN ${index}`,
+      supportType: 'chip',
+    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        ollamaResponse(`\`\`\`json\n${JSON.stringify({ slides })}\n\`\`\``)
+      )
+    );
+
+    const project = await generateCarouselWithOllama(script, 5, '9:16');
+
+    expect(project.slides).toHaveLength(5);
+    expect(project.slides[0].headline).toBe('Headline 1');
+  });
+
+  it('propagates Ollama connection errors instead of returning a mock carousel', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
 
-    const project = await generateCarousel(script, 4, '9:16');
-
-    expect(project.aspectRatio).toBe('9:16');
-    expect(project.slides).toHaveLength(5);
-    expect(project.slides[0].headline).toContain('Kenali kebutuhan audiens');
+    await expect(generateCarousel(script, 4, '9:16')).rejects.toThrow(
+      'Tidak dapat terhubung ke Ollama'
+    );
   });
 
   it('tidak memotong naskah panjang atau membuang kata dari kalimat', () => {
@@ -140,7 +211,7 @@ describe('carousel generation', () => {
     const project = createMockCarousel(
       `${longPoint}\nTambahkan ringkasan singkat agar audiens tetap mengingat pesan utama.`,
       4,
-      '4:5'
+      '9:16'
     );
     const combinedText = project.slides
       .map((slide) => `${slide.headline} ${slide.bodyText}`)
@@ -161,7 +232,7 @@ describe('carousel generation', () => {
       'Buat visual sederhana tanpa mengurangi makna.',
       'Akhiri dengan ajakan yang jelas dan relevan.',
     ];
-    const project = createMockCarousel(points.join('\n'), 3, '1:1');
+    const project = createMockCarousel(points.join('\n'), 3, '16:9');
     const combinedText = project.slides
       .map((slide) => `${slide.headline} ${slide.bodyText}`)
       .join(' ');

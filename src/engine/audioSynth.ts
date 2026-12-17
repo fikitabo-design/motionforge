@@ -1,4 +1,4 @@
-export type CarouselMood = 'ceria' | 'tenang' | 'semangat' | 'serius';
+type CarouselMood = 'ceria' | 'tenang' | 'semangat' | 'serius';
 
 export async function synthesizeCarouselAudio(
   durationSeconds: number,

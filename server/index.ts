@@ -46,7 +46,7 @@ app.post('/api/generate-carousel', async (req, res) => {
   const bodySchema = z.object({
     script: z.string().min(3),
     slideCount: z.number().int().min(3).max(12),
-    aspectRatio: z.enum(['4:5', '9:16', '1:1']),
+    aspectRatio: z.enum(['9:16', '16:9']),
     brand: z.object({
       logoDataUrl: z.string().optional(),
       handle: z.string().optional(),
@@ -56,8 +56,10 @@ app.post('/api/generate-carousel', async (req, res) => {
       fontStyle: z.enum(['modern_bold', 'editorial', 'playful']).optional(),
     }).optional(),
     character: z.object({
-      type: z.enum(['none', 'floating_robot', 'custom_image']),
+      type: z.enum(['none', 'robot', 'custom']),
       customImageUrl: z.string().optional(),
+      offsetX: z.number().min(-300).max(300).default(0),
+      offsetY: z.number().min(-300).max(300).default(0),
     }).optional(),
     audio: z.object({
       enabled: z.boolean(),
@@ -67,7 +69,13 @@ app.post('/api/generate-carousel', async (req, res) => {
   });
   const parsed = bodySchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Input tidak valid' });
+    const issue = parsed.error.issues[0];
+    const field = issue?.path.join('.');
+    res.status(400).json({
+      error: field && issue
+        ? `Input ${field}: ${issue.message}`
+        : issue?.message || 'Input request tidak valid.',
+    });
     return;
   }
   try {
@@ -78,18 +86,39 @@ app.post('/api/generate-carousel', async (req, res) => {
       aspectRatio,
       brand,
       character,
-      audio
+      audio,
     );
     res.json({ ok: true, project });
   } catch (error) {
-    res.status(500).json({ ok: false, error: error instanceof Error ? error.message : 'Gagal membuat carousel' });
+    res.status(502).json({
+      error: error instanceof Error ? error.message : 'Gagal membuat carousel.',
+    });
   }
 });
 
-app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-  void next;
-  const message = err instanceof Error ? err.message : 'Terjadi kesalahan internal server';
-  res.status(500).json({ ok: false, code: 'SERVER_ERROR', error: message });
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+});
+
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  void _next;
+  const details =
+    typeof err === 'object' && err !== null
+      ? (err as { type?: unknown; status?: unknown })
+      : {};
+  const status =
+    typeof details.status === 'number' && details.status >= 400 && details.status < 600
+      ? details.status
+      : 500;
+  const message =
+    details.type === 'entity.parse.failed'
+      ? 'Request body harus berupa JSON yang valid.'
+      : details.type === 'entity.too.large'
+        ? 'Request body terlalu besar.'
+        : err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan internal server.';
+  res.status(status).json({ error: message });
 });
 
 app.listen(PORT, () => {

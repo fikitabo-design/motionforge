@@ -20,9 +20,10 @@ import { CAROUSEL_SIZES, preloadCarouselImages, renderSlideAtTime } from './engi
 import { exportCarouselZip } from './engine/exporter';
 import { synthesizeCarouselAudio } from './engine/audioSynth';
 import { splitScriptLocally } from './engine/localSplitter';
+import { ICON_NAMES } from './engine/icons';
 
 const initialProject: CarouselProject = {
-  aspectRatio: '4:5',
+  aspectRatio: '9:16',
   fps: 30,
   brand: {
     handle: '@akunmu',
@@ -31,7 +32,7 @@ const initialProject: CarouselProject = {
     bgColor: '#f8fafc',
     fontStyle: 'modern_bold',
   },
-  character: { type: 'floating_robot' },
+  character: { type: 'robot', offsetX: 0, offsetY: 0 },
   audio: { enabled: true, includeSilentVersion: true, mood: 'ceria' },
   slides: [
     {
@@ -44,6 +45,7 @@ const initialProject: CarouselProject = {
       bodyText: 'Banyak orang langsung percaya tanpa memeriksa sumber aslinya.',
       badgeText: 'MULAI DARI SINI',
       supportType: 'chip',
+      layoutVariant: 'classic',
     },
     {
       slideNumber: 2,
@@ -55,6 +57,7 @@ const initialProject: CarouselProject = {
       bodyText: 'Bandingkan dari dua media terpercaya. Tahan jari sebelum menekan tombol bagikan.',
       badgeText: 'POIN UTAMA',
       supportType: 'highlight_box',
+      layoutVariant: 'classic',
     },
     {
       slideNumber: 3,
@@ -66,12 +69,13 @@ const initialProject: CarouselProject = {
       bodyText: 'Simpan postingan ini dan tulis di komentar berita apa yang pernah membuatmu ragu!',
       badgeText: 'AKSI SEKARANG',
       supportType: 'progress_ring',
+      layoutVariant: 'classic',
     },
   ],
 };
 
 const DRAFT_STORAGE_KEY = 'motionforge-carousel-draft-v1';
-const SERVER_REQUEST_TIMEOUT_MS = 100_000;
+const SERVER_REQUEST_TIMEOUT_MS = 200_000;
 const MAX_IMAGE_SIZE = 512;
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
@@ -88,7 +92,24 @@ function loadDraft(): CarouselDraft | null {
     const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CarouselDraft>;
-    const projectResult = CarouselProjectSchema.safeParse(parsed.project);
+    const savedProject = parsed.project;
+    const savedCharacterType = savedProject ? String(savedProject.character.type) : '';
+    const characterType =
+      savedCharacterType === 'floating_robot'
+        ? 'robot'
+        : savedCharacterType === 'custom_image'
+          ? 'custom'
+          : savedCharacterType;
+    const projectInput = savedProject
+      ? {
+          ...savedProject,
+          aspectRatio: ['9:16', '16:9'].includes(String(savedProject.aspectRatio))
+            ? savedProject.aspectRatio
+            : '9:16',
+          character: { ...savedProject.character, type: characterType },
+        }
+      : savedProject;
+    const projectResult = CarouselProjectSchema.safeParse(projectInput);
     if (!projectResult.success) return null;
 
     return {
@@ -163,6 +184,10 @@ function normalizeSlides(slides: CarouselProject['slides']): CarouselProject['sl
     totalSlides,
     role: index === 0 ? 'hook' : index === totalSlides - 1 ? 'cta' : 'point',
   }));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
 export function App() {
@@ -332,6 +357,26 @@ export function App() {
     setProject((current) => ({ ...current, character: { ...current.character, [key]: value } }));
   };
 
+  const resetCharacterPosition = () => {
+    setProject((current) => ({
+      ...current,
+      character: { ...current.character, offsetX: 0, offsetY: 0 },
+    }));
+  };
+
+  const removeCustomCharacter = () => {
+    setProject((current) => ({
+      ...current,
+      character: {
+        ...current.character,
+        type: 'none',
+        customImageUrl: undefined,
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }));
+  };
+
   const updateAudio = <K extends keyof CarouselProject['audio']>(key: K, value: CarouselProject['audio'][K]) => {
     if (key === 'enabled' && value === false) {
       killAudioImmediately();
@@ -366,7 +411,7 @@ export function App() {
       } else {
         setProject((current) => ({
           ...current,
-          character: { type: 'custom_image', customImageUrl: dataUrl },
+          character: { ...current.character, type: 'custom', customImageUrl: dataUrl },
         }));
         setNotice('Maskot kustom berhasil dikompres dan diaktifkan.');
       }
@@ -402,6 +447,7 @@ export function App() {
         bodyText: 'Tambahkan deskripsi singkat untuk slide ini.',
         badgeText: 'POIN BARU',
         supportType: 'chip',
+        layoutVariant: 'classic',
       };
       return { ...current, slides: normalizeSlides([...current.slides, newSlide]) };
     });
@@ -438,7 +484,7 @@ export function App() {
     const detectedCharType = lower.includes('tanpa karakter')
       ? 'none'
       : lower.includes('robot') && !project.character.customImageUrl
-        ? 'floating_robot'
+        ? 'robot'
         : project.character.type;
 
     if (!detectedAudioEnabled) killAudioImmediately();
@@ -452,7 +498,7 @@ export function App() {
       audio: { ...project.audio, enabled: detectedAudioEnabled, mood: detectedMood },
     };
 
-    const applyLocalFallback = () => {
+    const applyLocalFallback = (reason?: string) => {
       const generated = splitScriptLocally(script, {
         slideCount,
         aspectRatio: project.aspectRatio,
@@ -464,20 +510,22 @@ export function App() {
       setActiveSlide(0);
       setTime(0);
       setServerAvailable(false);
-      setNotice(
-        `Mode Offline Aktif — Carousel ${generated.slides.length} slide dibuat langsung di browser tanpa server.`
-      );
+      setNotice([
+        reason,
+        `Mode Offline Aktif — Carousel ${generated.slides.length} slide dibuat langsung di browser tanpa server.`,
+      ].filter(Boolean).join(' '));
     };
 
     try {
       if (!navigator.onLine) {
-        applyLocalFallback();
+        applyLocalFallback('Perangkat sedang offline; request API tidak dapat dikirim.');
         return;
       }
 
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), SERVER_REQUEST_TIMEOUT_MS);
       let response: Response;
+      let responseBody: string;
 
       try {
         response = await fetch('/api/generate-carousel', {
@@ -486,21 +534,47 @@ export function App() {
           body: JSON.stringify(requestPayload),
           signal: controller.signal,
         });
+        responseBody = await response.text();
       } finally {
         window.clearTimeout(timeout);
       }
 
-      const data = await response.json();
+      let data: unknown;
+      try {
+        data = JSON.parse(responseBody);
+      } catch {
+        applyLocalFallback(
+          `API mengembalikan respons kosong atau JSON tidak valid (HTTP ${response.status}).`
+        );
+        return;
+      }
+
+      if (!isRecord(data)) {
+        applyLocalFallback(
+          `API mengembalikan data yang tidak valid (HTTP ${response.status}).`
+        );
+        return;
+      }
+
+      const responseData = data;
       if (!response.ok) {
-        if (response.status >= 500 || response.status === 404 || response.status === 503) {
-          applyLocalFallback();
-          return;
-        }
-        throw new Error(data.error || 'Gagal membuat carousel');
+        const detail =
+          typeof responseData.error === 'string'
+            ? responseData.error
+            : 'Server tidak memberikan detail error.';
+        applyLocalFallback(
+          `API gagal dengan HTTP ${response.status}: ${detail}`
+        );
+        return;
+      }
+
+      if (!isRecord(responseData.project)) {
+        applyLocalFallback('Respons API tidak berisi proyek carousel yang valid.');
+        return;
       }
 
       const generated = CarouselProjectSchema.parse({
-        ...data.project,
+        ...responseData.project,
         brand: project.brand,
         character: { ...project.character, type: detectedCharType },
         audio: { ...project.audio, enabled: detectedAudioEnabled, mood: detectedMood },
@@ -515,11 +589,21 @@ export function App() {
         error instanceof DOMException &&
         (error.name === 'AbortError' || error.name === 'TimeoutError')
       ) {
-        applyLocalFallback();
+        applyLocalFallback(
+          `Request API melewati batas ${SERVER_REQUEST_TIMEOUT_MS / 1000} detik; Ollama mungkin masih memuat model.`
+        );
         return;
       }
       if (error instanceof TypeError) {
-        applyLocalFallback();
+        applyLocalFallback(
+          'API lokal tidak dapat dihubungi. Periksa server di localhost:3001 dan Ollama di localhost:11434.'
+        );
+        return;
+      }
+      if (error instanceof Error && error.name === 'ZodError') {
+        applyLocalFallback(
+          `Respons API tidak lolos validasi carousel: ${error.message}`
+        );
         return;
       }
       setNotice(error instanceof Error ? error.message : 'Gagal membuat carousel.');
@@ -593,10 +677,8 @@ export function App() {
   const activeSlideData = project.slides[activeSlide];
   const size = CAROUSEL_SIZES[project.aspectRatio];
   const previewStyle = project.aspectRatio === '9:16'
-    ? { aspectRatio: '9 / 16', maxHeight: '78vh' }
-    : project.aspectRatio === '1:1'
-      ? { aspectRatio: '1 / 1', maxWidth: '78vh' }
-      : { aspectRatio: '4 / 5', maxWidth: '62vh' };
+    ? { aspectRatio: '9 / 16' }
+    : { aspectRatio: '16 / 9' };
 
   return (
     <div className="studio">
@@ -616,20 +698,8 @@ export function App() {
             <h2>Konten</h2>
             <label>Naskah / Topik</label>
             <textarea value={script} onChange={(event) => setScript(event.target.value)} rows={6} />
-            <div className="field-grid">
-              <div>
-                <label>Jumlah slide</label>
-                <input type="number" min={3} max={12} value={slideCount} onChange={(event) => setSlideCount(Math.max(3, Math.min(12, Number(event.target.value))))} />
-              </div>
-              <div>
-                <label>Rasio</label>
-                <select value={project.aspectRatio} onChange={(event) => setProject((current) => ({ ...current, aspectRatio: event.target.value as CarouselProject['aspectRatio'] }))}>
-                  <option value="4:5">4:5 · 1080×1350</option>
-                  <option value="9:16">9:16 · 1080×1920</option>
-                  <option value="1:1">1:1 · 1080×1080</option>
-                </select>
-              </div>
-            </div>
+            <label>Jumlah slide</label>
+            <input type="number" min={3} max={12} value={slideCount} onChange={(event) => setSlideCount(Math.max(3, Math.min(12, Number(event.target.value))))} />
           </section>
 
           <section>
@@ -655,14 +725,55 @@ export function App() {
             <h2>Karakter & Suara</h2>
             <label>Karakter</label>
             <select value={project.character.type} onChange={(event) => updateCharacter('type', event.target.value as CarouselProject['character']['type'])}>
-              <option value="none">Tanpa karakter</option>
-              <option value="floating_robot">Robot melayang</option>
-              <option value="custom_image">Upload maskot PNG</option>
+              <option value="none">Tanpa Maskot</option>
+              <option value="robot">Robot</option>
+              <option value="custom">Custom</option>
             </select>
             <label className="upload" style={{ marginTop: '8px' }}>
-              <Upload size={16} /> {project.character.customImageUrl ? 'Ganti gambar maskot PNG' : 'Upload gambar maskot (PNG/JPG)'}
+              <Upload size={16} /> {project.character.customImageUrl ? 'Ganti gambar maskot' : 'Upload gambar maskot'}
               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void readImage(event.target.files?.[0], 'character')} />
             </label>
+            {project.character.type === 'custom' && (
+              <button
+                type="button"
+                className="remove-character"
+                onClick={removeCustomCharacter}
+              >
+                <Trash2 size={14} /> Hapus maskot custom
+              </button>
+            )}
+            <div className="character-position">
+              <div className="character-position-heading">
+                <strong>Geser Posisi Maskot (X / Y)</strong>
+                <button type="button" onClick={resetCharacterPosition}>Reset Posisi</button>
+              </div>
+              <label>
+                <span>X</span>
+                <input
+                  type="range"
+                  min={-300}
+                  max={300}
+                  value={project.character.offsetX}
+                  disabled={project.character.type === 'none'}
+                  onChange={(event) => updateCharacter('offsetX', Number(event.target.value))}
+                  aria-label="Geser posisi maskot horizontal"
+                />
+                <output>{project.character.offsetX}px</output>
+              </label>
+              <label>
+                <span>Y</span>
+                <input
+                  type="range"
+                  min={-300}
+                  max={300}
+                  value={project.character.offsetY}
+                  disabled={project.character.type === 'none'}
+                  onChange={(event) => updateCharacter('offsetY', Number(event.target.value))}
+                  aria-label="Geser posisi maskot vertikal"
+                />
+                <output>{project.character.offsetY}px</output>
+              </label>
+            </div>
             <label>Mood musik</label>
             <select value={project.audio.mood} onChange={(event) => updateAudio('mood', event.target.value as CarouselProject['audio']['mood'])}>
               <option value="ceria">Ceria</option>
@@ -685,7 +796,24 @@ export function App() {
         </aside>
 
         <section className="preview-panel">
-          <div className="canvas-shell" style={previewStyle}>
+          <div className="canvas-toolbar">
+            <label htmlFor="canvas-ratio">Rasio</label>
+            <select
+              id="canvas-ratio"
+              value={project.aspectRatio}
+              onChange={(event) =>
+                setProject((current) => ({
+                  ...current,
+                  aspectRatio: event.target.value as CarouselProject['aspectRatio'],
+                }))
+              }
+            >
+              <option value="9:16">9:16 · 1080×1920 · Reels/TikTok</option>
+              <option value="16:9">16:9 · 1920×1080 · YouTube/Iklan</option>
+            </select>
+            <span>{size.width}×{size.height}</span>
+          </div>
+          <div className={`canvas-shell ${project.aspectRatio === '16:9' ? 'landscape' : 'portrait'}`} style={previewStyle}>
             <canvas ref={canvasRef} aria-label={`Preview slide ${activeSlide + 1}`} />
           </div>
           <div className="player">
@@ -783,6 +911,41 @@ export function App() {
                   />
                 </label>
               </div>
+              {activeSlideData.role === 'point' && (
+                <div className="field-grid">
+                  <label>
+                    Variasi Layout
+                    <select
+                      value={activeSlideData.layoutVariant}
+                      onChange={(event) =>
+                        updateActiveSlide(
+                          'layoutVariant',
+                          event.target.value as CarouselProject['slides'][number]['layoutVariant']
+                        )
+                      }
+                    >
+                      <option value="classic">Classic</option>
+                      <option value="split_card">Split Card</option>
+                      <option value="minimal_quote">Minimal Quote</option>
+                      <option value="stat_focus">Stat Focus</option>
+                      <option value="checklist">Checklist</option>
+                    </select>
+                  </label>
+                  <label>
+                    Ikon Kontekstual
+                    <select
+                      value={activeSlideData.icon ?? 'sparkles'}
+                      onChange={(event) => updateActiveSlide('icon', event.target.value)}
+                    >
+                      {ICON_NAMES.map((icon) => (
+                        <option key={icon} value={icon}>
+                          {icon}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
             </section>
           )}
           <div className="export-row">

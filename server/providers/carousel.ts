@@ -6,6 +6,37 @@ const HEADLINE_MAX_LENGTH = 110;
 const BODY_MAX_LENGTH = 280;
 const SLIDE_TEXT_MAX_LENGTH = HEADLINE_MAX_LENGTH + BODY_MAX_LENGTH;
 const OLLAMA_TIMEOUT_MS = 180_000;
+const LAYOUT_VARIANTS = [
+  'classic',
+  'split_card',
+  'minimal_quote',
+  'stat_focus',
+  'checklist',
+] as const;
+const ICON_NAMES = [
+  'sparkles',
+  'lightbulb',
+  'rocket',
+  'target',
+  'clock',
+  'wallet',
+  'chart_up',
+  'warning',
+  'check_circle',
+  'chat',
+  'book',
+  'brain',
+  'heart',
+  'star',
+  'shield',
+  'users',
+  'zap',
+  'flame',
+  'arrow_right',
+] as const;
+
+type LayoutVariant = (typeof LAYOUT_VARIANTS)[number];
+type IconName = (typeof ICON_NAMES)[number];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -51,6 +82,66 @@ function normalizeText(text: string): string {
 
 function normalizeDuplicateText(text: unknown): string {
   return typeof text === 'string' ? normalizeText(text).toLowerCase() : '';
+}
+
+function selectIconForText(text: string): IconName {
+  const normalized = normalizeText(text).toLowerCase();
+  const groups: Array<[IconName, string[]]> = [
+    ['wallet', ['uang', 'gaji', 'keuangan', 'budget', 'profit', 'penjualan', 'revenue']],
+    ['chart_up', ['grafik', 'statistik', 'pertumbuhan', 'peningkatan', 'naik', 'data']],
+    ['clock', ['waktu', 'jadwal', 'deadline', 'durasi', 'jam', 'cepat']],
+    ['warning', ['kesalahan', 'bahaya', 'risiko', 'peringatan', 'hindari']],
+    ['target', ['target', 'tujuan', 'sasaran', 'goal']],
+    ['rocket', ['mulai', 'luncurkan', 'aksi', 'langkah', 'eksekusi']],
+    ['users', ['tim', 'team', 'audien', 'komunitas', 'pengguna']],
+    ['book', ['belajar', 'baca', 'materi', 'panduan', 'pelajaran']],
+    ['brain', ['strategi', 'pikiran', 'analisis', 'otak', 'logika']],
+    ['chat', ['diskusi', 'komentar', 'feedback', 'chat', 'cerita']],
+    ['shield', ['aman', 'privasi', 'keamanan', 'percaya']],
+    ['heart', ['cinta', 'peduli', 'sehat', 'kasih']],
+    ['flame', ['semangat', 'motivasi', 'viral', 'panas']],
+    ['zap', ['energi', 'cepat', 'daya', 'efisien']],
+    ['star', ['favorit', 'unggulan', 'bonus', 'istimewa']],
+    ['lightbulb', ['tips', 'ide', 'inspirasi', 'solusi', 'saran']],
+  ];
+  for (const [icon, keywords] of groups) {
+    if (keywords.some((keyword) => normalized.includes(keyword))) return icon;
+  }
+  return 'sparkles';
+}
+
+function selectLayoutVariant(pointIndex: number): LayoutVariant {
+  return LAYOUT_VARIANTS[pointIndex % LAYOUT_VARIANTS.length];
+}
+
+function applySmartVisuals(slides: unknown[]): unknown[] {
+  let pointIndex = 0;
+  let previousLayout: LayoutVariant | null = null;
+
+  return slides.map((slide) => {
+    if (!isRecord(slide) || slide.role !== 'point') return slide;
+    const candidateLayout =
+      typeof slide.layoutVariant === 'string' &&
+      LAYOUT_VARIANTS.includes(slide.layoutVariant as LayoutVariant)
+        ? (slide.layoutVariant as LayoutVariant)
+        : selectLayoutVariant(pointIndex);
+    let layoutVariant = candidateLayout;
+    if (layoutVariant === previousLayout) {
+      layoutVariant = selectLayoutVariant(pointIndex + 1);
+    }
+    previousLayout = layoutVariant;
+
+    const icon =
+      typeof slide.icon === 'string' && ICON_NAMES.includes(slide.icon as IconName)
+        ? (slide.icon as IconName)
+        : selectIconForText(
+            `${typeof slide.headline === 'string' ? slide.headline : ''} ${
+              typeof slide.bodyText === 'string' ? slide.bodyText : ''
+            }`
+          );
+    pointIndex += 1;
+    return { ...slide, layoutVariant, icon };
+  });
 }
 
 function splitAtSafeBoundary(text: string, maxLength: number): [string, string] {
@@ -170,6 +261,11 @@ function makeSlideFromText(
     supportType: (['chip', 'progress_ring', 'highlight_box', 'icon_badge'][
       (slideNumber - 1) % 4
     ] as CarouselProject['slides'][number]['supportType']),
+    layoutVariant:
+      role === 'point'
+        ? selectLayoutVariant(Math.max(0, slideNumber - 2))
+        : 'classic',
+    icon: selectIconForText(cleanText),
   };
 }
 
@@ -259,9 +355,11 @@ ATURAN WAJIB:
   7. Jangan memotong kata atau kalimat. Setiap headline maksimal 110 karakter dan total bodyText maksimal 280 karakter.
   8. Jika teks tidak muat, ringkas dengan tetap menjaga makna atau pindahkan poin utuh ke slide point berikutnya.
   9. Pisahkan poin di bodyText dengan kalimat pendek; jangan mengakhiri kalimat secara paksa.
+10. Untuk setiap slide "point", pilih layoutVariant dari: classic, split_card, minimal_quote, stat_focus, checklist. Variasikan antar-slide tengah dan jangan memakai layout yang sama secara berurutan.
+11. Pilih icon kontekstual dari: sparkles, lightbulb, rocket, target, clock, wallet, chart_up, warning, check_circle, chat, book, brain, heart, star, shield, users, zap, flame, arrow_right. Gunakan kunci yang paling relevan dengan isi teks.
 
 Kembalikan HANYA JSON valid dengan format:
-{"slides":[{"slideNumber":1,"totalSlides":${slideCount},"role":"hook","duration":6,"headline":"...","keywords":["..."],"bodyText":"...","badgeText":"MULAI DARI SINI","supportType":"chip"}]}
+{"slides":[{"slideNumber":1,"totalSlides":${slideCount},"role":"hook","duration":6,"headline":"...","keywords":["..."],"bodyText":"...","badgeText":"MULAI DARI SINI","supportType":"chip","layoutVariant":"classic","icon":"sparkles"}]}
 
 Naskah:
 ${script}`;
@@ -282,7 +380,7 @@ ${script}`;
           format: 'json',
           think: false,
           keep_alive: '10m',
-          options: { temperature: 0.1, num_ctx: 2048, num_predict: 1200 },
+          options: { temperature: 0.1, num_ctx: 2048, num_predict: 1024 },
         }),
       });
       const responseText = await response.text();
@@ -343,6 +441,7 @@ ${script}`;
         }
       }
 
+      const smartSlides = parsedSlides ? applySmartVisuals(parsedSlides) : null;
       const project = CarouselProjectSchema.parse({
         aspectRatio,
         fps: 30,
@@ -358,7 +457,7 @@ ${script}`;
         ...('brand' in parsed ? { brand: parsed.brand } : {}),
         ...('character' in parsed ? { character: parsed.character } : {}),
         ...('audio' in parsed ? { audio: parsed.audio } : {}),
-        slides: parsed.slides,
+        slides: smartSlides ?? parsed.slides,
       });
 
       return project;

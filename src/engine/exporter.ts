@@ -4,7 +4,7 @@ import { synthesizeCarouselAudio } from './audioSynth';
 import { CAROUSEL_SIZES, preloadCarouselImages, renderSlideAtTime } from './renderer';
 import type { CarouselProject } from '../schema/carousel';
 
-export type ExportOptions = {
+type ExportOptions = {
   signal?: AbortSignal;
   onProgress?: (slideNumber: number, percent: number) => void;
 };
