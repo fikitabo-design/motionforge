@@ -17,6 +17,33 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 30;
 const ipHits = new Map<string, number[]>();
 
+async function isOllamaReady(): Promise<boolean> {
+  const baseUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+  const model = process.env.OLLAMA_MODEL || 'qwen2.5-coder:3b';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3_000);
+
+  try {
+    const response = await fetch(`${baseUrl}/api/tags`, { signal: controller.signal });
+    if (!response.ok) return false;
+    const data: unknown = await response.json();
+    if (!data || typeof data !== 'object' || !('models' in data)) return false;
+    const models = (data as { models?: unknown }).models;
+    return Array.isArray(models) &&
+      models.some(
+        (entry) =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          'name' in entry &&
+          entry.name === model
+      );
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET') {
     next();
@@ -38,13 +65,17 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, provider: 'ollama' });
+app.get('/api/health', async (_req, res) => {
+  const ready = await isOllamaReady();
+  res.status(ready ? 200 : 503).json({
+    ok: ready,
+    provider: 'ollama',
+  });
 });
 
 app.post('/api/generate-carousel', async (req, res) => {
   const bodySchema = z.object({
-    script: z.string().min(3),
+    script: z.string().trim().min(3).max(12_000),
     slideCount: z.number().int().min(3).max(12),
     aspectRatio: z.enum(['9:16', '16:9']),
     brand: z.object({
@@ -90,8 +121,13 @@ app.post('/api/generate-carousel', async (req, res) => {
     );
     res.json({ ok: true, project });
   } catch (error) {
+    const detail = error instanceof Error ? error.message : '';
+    const ollamaUnavailable =
+      /Ollama|fetch|ECONN|merespons|terhubung/i.test(detail);
     res.status(502).json({
-      error: error instanceof Error ? error.message : 'Gagal membuat carousel.',
+      error: ollamaUnavailable
+        ? 'Ollama belum siap. MotionForge akan menggunakan Mode Offline.'
+        : 'Gagal membuat carousel. Silakan coba lagi.',
     });
   }
 });
@@ -115,9 +151,9 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
       ? 'Request body harus berupa JSON yang valid.'
       : details.type === 'entity.too.large'
         ? 'Request body terlalu besar.'
-        : err instanceof Error
-          ? err.message
-          : 'Terjadi kesalahan internal server.';
+        : status >= 500
+          ? 'Terjadi kesalahan internal server. Silakan coba lagi.'
+          : 'Permintaan tidak dapat diproses.';
   res.status(status).json({ error: message });
 });
 

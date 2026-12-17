@@ -216,9 +216,7 @@ export function App() {
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-  const [serverAvailable, setServerAvailable] = useState(
-    typeof navigator === 'undefined' || navigator.onLine
-  );
+  const [serverAvailable, setServerAvailable] = useState(false);
   timeRef.current = time;
   const activeSlideDuration = project.slides[activeSlide]?.duration ?? 6;
   const audioEnabled = project.audio.enabled;
@@ -264,11 +262,24 @@ export function App() {
   }, [project, script, slideCount]);
 
   useEffect(() => {
-    const handleOnline = () => setServerAvailable(true);
+    let active = true;
+    const checkServer = async () => {
+      try {
+        const response = await fetch('/api/health', { cache: 'no-store' });
+        if (active) setServerAvailable(response.ok);
+      } catch {
+        if (active) setServerAvailable(false);
+      }
+    };
+    const handleOnline = () => {
+      void checkServer();
+    };
     const handleOffline = () => setServerAvailable(false);
+    void checkServer();
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      active = false;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
