@@ -1,56 +1,57 @@
 # MotionForge
 
-MotionForge adalah studio web untuk mengubah naskah atau topik menjadi carousel video yang siap dibagikan. Aplikasi bekerja langsung di browser dan tetap dapat menghasilkan carousel ketika Ollama tidak tersedia.
+MotionForge is a local-first web studio that transforms scripts or topics into ready-to-share video carousels. It runs directly in your browser and can seamlessly generate carousels even when Ollama is unavailable.
 
-## Fitur Utama
+## Key Features
 
-- **Smart Motion Generator** untuk membuat 3–12 slide dalam rasio `9:16` atau `16:9`.
-- **5 variasi layout**: `classic`, `split_card`, `minimal_quote`, `stat_focus`, dan `checklist`.
-- **19 ikon kontekstual** berbasis Canvas 2D untuk topik edukasi, bisnis, dan kreatif.
-- **Mode Offline fallback** yang langsung menyusun carousel di browser bila API atau Ollama tidak tersedia.
-- Quick Editor untuk mengubah teks, layout, ikon, brand, maskot, warna, dan audio secara real-time.
-- Preview animasi dengan kontrol pemutaran, timeline, mute, dan pemilihan mood.
-- Ekspor paket **ZIP berisi video MP4** dengan opsi versi tanpa suara dan pembatalan ekspor.
-- Penyimpanan draft lokal melalui `localStorage`; aset gambar dikompres hingga maksimal `512 × 512`.
+- **Smart Motion Generator** for creating 3–12 slides in `9:16` or `16:9` aspect ratios.
+- **5 Dynamic Layout Variants**: `classic`, `split_card`, `minimal_quote`, `stat_focus`, and `checklist`.
+- **19 Contextual Icons** rendered via Canvas 2D tailored for education, business, and creative topics.
+- **Offline Mode Fallback** that instantly splits and builds your carousel inside the browser if the API or Ollama is unavailable.
+- **Quick Slide Editor** to modify text, badges, keywords, branding, mascot, colors, and audio in real time—with **Layout Variant** and **Contextual Icon** controls dynamically scoped to `POINT` slides for a cleaner workflow.
+- **Custom Text Color & Auto-Contrast** allowing manual text color overrides (`color picker` or dark/light presets) plus automatic luminance-based contrast adjustment so text stays legible on both light and dark backgrounds.
+- **Real-time Animation Preview** with playback controls, timeline scrubbing, mute toggle, and mood selection.
+- **MP4 ZIP Export** bundling rendered videos with an optional silent version and export cancellation.
+- **Local Draft Storage** via `localStorage`, with uploaded image assets automatically compressed up to `512 × 512`.
 
-## Prasyarat
+## Prerequisites
 
-- Node.js `^22.12.0`, `^24.0.0`, atau `>=26.0.0`
+- Node.js `^22.12.0`, `^24.0.0`, or `>=26.0.0`
 - npm
-- Browser modern dengan dukungan WebCodecs/H.264 untuk ekspor MP4. Chrome atau Edge stabil terbaru direkomendasikan.
-- Ollama **bersifat opsional**. Tanpa Ollama, MotionForge tetap menghasilkan carousel melalui Mode Offline.
+- A modern browser with WebCodecs/H.264 support for MP4 export (latest stable Chrome or Edge is recommended).
+- Ollama is **optional**. Without Ollama, MotionForge automatically uses Offline Mode.
 
-## Instalasi
+## Installation
 
-1. Masuk ke folder proyek:
+1. Navigate to the project folder:
 
 ```powershell
 cd D:\motionforge
 ```
 
-2. Pasang dependensi:
+2. Install dependencies:
 
 ```powershell
 npm install
 ```
 
-3. Buat konfigurasi lokal dari contoh:
+3. Create a local environment file from the example:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-4. Jalankan aplikasi:
+4. Start the development server:
 
 ```powershell
 npm run dev
 ```
 
-5. Buka `http://localhost:5173`. API Express berjalan di `http://localhost:3001`.
+5. Open `http://localhost:5173`. The Express API proxy runs on `http://localhost:3001`.
 
-### Konfigurasi Ollama Opsional
+### Optional Ollama Configuration
 
-Jika ingin menggunakan Ollama, pastikan Ollama sedang berjalan dan model sudah terpasang:
+If you want to use Ollama for local AI generation, make sure Ollama is running and your chosen model is installed:
 
 ```env
 OLLAMA_BASE_URL=http://localhost:11434
@@ -58,17 +59,17 @@ OLLAMA_MODEL=qwen3.5:4b
 PORT=3001
 ```
 
-Ganti `OLLAMA_MODEL` dengan nama model yang benar-benar terpasang. Jika Ollama tidak tersedia, aplikasi otomatis memakai Mode Offline tanpa perlu mengubah konfigurasi.
+Replace `OLLAMA_MODEL` with the exact model name installed on your machine (for example, `qwen2.5-coder:3b`). If Ollama is unreachable, the app automatically falls back to Offline Mode without requiring config changes.
 
-## Build Produksi
+## Production Build
 
 ```powershell
 npm run build
 ```
 
-Hasil build produksi akan tersedia pada folder `dist/`.
+The production build output will be generated inside the `dist/` folder.
 
-## Perintah Pengembangan
+## Development Commands
 
 ```powershell
 npm run dev
@@ -79,25 +80,25 @@ npm run build
 
 ## Troubleshooting
 
-### Port 3001 atau 5173 sudah digunakan
+### Port 3001 or 5173 is already in use
 
-Hentikan proses yang memakai port tersebut, atau ubah `PORT` pada `.env`. Jika mengubah `PORT`, sesuaikan target proxy pada `vite.config.ts`.
+Stop the process using that port, or update `PORT` inside `.env`. If you change `PORT`, be sure to update the proxy target in `vite.config.ts` accordingly.
 
-### Ollama lambat atau tidak merespons
+### Ollama is slow or unresponsive
 
-- Pastikan Ollama aktif dan model pada `OLLAMA_MODEL` sudah terpasang.
-- Periksa `OLLAMA_BASE_URL` pada `.env`.
-- Model CPU dapat membutuhkan waktu lebih lama. MotionForge tetap dapat melanjutkan melalui Mode Offline bila request tidak selesai.
+- Confirm that Ollama is running and the model listed in `OLLAMA_MODEL` is installed.
+- Double-check `OLLAMA_BASE_URL` in `.env`.
+- CPU-based inference can take longer. MotionForge will automatically continue via Offline Mode if the request times out or fails.
 
-### Ekspor MP4 gagal
+### MP4 export fails
 
-- Gunakan Chrome atau Edge versi stabil terbaru.
-- Pastikan browser mendukung WebCodecs dan encoder H.264.
-- Jangan menutup tab selama proses rendering.
+- Use the latest stable version of Chrome or Edge.
+- Ensure your browser supports WebCodecs and the H.264 encoder.
+- Keep the browser tab open while rendering is in progress.
 
-## Batasan
+## Limitations
 
-- Ekspor MP4 memerlukan dukungan WebCodecs/H.264 pada browser.
-- Audio hasil ekspor dibuat secara sintetis dan tidak memakai aset audio eksternal.
-- Draft tetap tersimpan lokal pada browser dan tidak disinkronkan ke cloud.
-- Mode Offline menghasilkan carousel langsung di browser dan tidak membutuhkan Ollama atau API.
+- MP4 export requires browser support for WebCodecs/H.264.
+- Exported audio is generated synthetically without external audio assets.
+- Drafts are stored locally in the browser and are not synced to the cloud.
+- Offline Mode generates carousels directly in the browser without requiring Ollama or external APIs.
